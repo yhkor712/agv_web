@@ -144,7 +144,7 @@ def save(name, overwrite=False, domain_id=None):
         _save_lock.release()
 
 
-def nav_params_file():
+def nav_params_file(cfg=None):
     """Write config/nav2_params.yaml to .nav_params.yaml with map_server.yaml_filename -> the
     selected map and the bt_navigator BT XML paths made absolute. Returns the written path.
     Raises on failure (the source file alone has no map and relative BT paths)."""
@@ -152,6 +152,22 @@ def nav_params_file():
         params = yaml.safe_load(f)
     ms = params.setdefault('map_server', {}).setdefault('ros__parameters', {})
     ms['yaml_filename'] = _path_for(selected())
+    cfg = cfg or {}
+
+    def section(*path):
+        d = params
+        for p in path:
+            d = d.setdefault(p, {})
+        return d
+
+    # web-panel settings (config_store.py) override the file
+    if 'nav_speed' in cfg:
+        section('controller_server', 'ros__parameters', 'FollowPath')['desired_linear_vel'] = float(cfg['nav_speed'])
+    if 'min_turn_radius' in cfg:
+        section('planner_server', 'ros__parameters', 'GridBased')['minimum_turning_radius'] = float(cfg['min_turn_radius'])
+    if all(k in cfg for k in ('initial_x', 'initial_y', 'initial_yaw')):
+        section('amcl', 'ros__parameters')['initial_pose'] = {
+            'x': float(cfg['initial_x']), 'y': float(cfg['initial_y']), 'z': 0.0, 'yaw': float(cfg['initial_yaw'])}
     bt = params.setdefault('bt_navigator', {}).setdefault('ros__parameters', {})
     for key in BT_XML_KEYS:
         if bt.get(key) and not os.path.isabs(bt[key]):

@@ -28,7 +28,8 @@ SERIAL_DEVICES = ['/dev/ttyUSB0', '/dev/ttyUSB1']
 _LAUNCH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'launch')
 # Meaning of the 2nd base-board command float: steer_angle | yaw_rate (see agv_base.py).
 BASE_MODE = os.environ.get('AGV_BASE_MODE', 'steer_angle')
-_HW_ARGS = ' lidar_port:={lidar} base_port:={base} base_mode:=' + BASE_MODE
+_HW_ARGS = (' lidar_port:={lidar} base_port:={base} base_mode:=' + BASE_MODE +
+            ' steer_gain:={steer_gain} wheelbase:={wheelbase} max_steer:={max_steer}')
 
 PROFILES = collections.OrderedDict([
     ('lidar', {
@@ -210,6 +211,7 @@ class ProcessManager(object):
         self.pre_stop = None
         self.on_exit = None
         self.hw = None          # hw_monitor.HwMonitor (set by the server): stable device links
+        self.settings = None    # config_store.ConfigStore (set by the server): vehicle / nav params
         threading.Thread(target=self._worker, name='proc-ops', daemon=True).start()
 
     # ------------------------------------------------------------------ public
@@ -408,11 +410,16 @@ class ProcessManager(object):
             self._chmod_serial()
             ports = self._detect_ports(skip_probe=external)
         params = ''
+        cfg = self.settings.all() if self.settings is not None else {}
         if name == 'nav':
             import maps  # local module; writes Nav2 params pointing at the selected map
-            params = maps.nav_params_file()
-            self._log('info', 'server', u'導航地圖：%s' % maps.selected())
-        cmd = PROFILES[name]['cmd'].format(lidar=ports['lidar'], base=ports['base'], params=params)
+            params = maps.nav_params_file(cfg)
+            self._log('info', 'server', u'導航地圖：%s（速度 %.2f m/s，最小轉彎半徑 %.2f m）' % (
+                maps.selected(), cfg.get('nav_speed', 0), cfg.get('min_turn_radius', 0)))
+        cmd = PROFILES[name]['cmd'].format(
+            lidar=ports['lidar'], base=ports['base'], params=params,
+            steer_gain=cfg.get('steer_gain', 0.52), wheelbase=cfg.get('wheelbase', 0.15),
+            max_steer=cfg.get('max_steer', 0.6))
         try:
             p = self._spawn(name, cmd)
         except Exception as e:  # noqa

@@ -1,7 +1,11 @@
 """User settings editable from the web panel, stored in config/agv_config.yaml.
 
-Only keys listed in SCHEMA exist; values are validated against their range. The file is
-written atomically and holds every key, so it can also be edited by hand (read at start)."""
+Only keys listed in SCHEMA exist; values are validated against their range / choices. The file
+is written atomically and holds every key, so it can also be edited by hand (read at start).
+
+Schema fields: type (float | choice), default, min/max/step (float), choices (choice),
+label, unit, group (settings-page section), apply ('now' = immediately, 'restart' = when the
+mode is (re)started, 'boot' = next server start)."""
 import os
 import threading
 
@@ -10,16 +14,47 @@ import yaml
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, 'config', 'agv_config.yaml')
 
-# numbers : key: (float, default, min, max, label, unit)
-# choices : key: (str, default, [(value, label), ...], None, label, '')
+GROUPS = [
+    ('drive', u'手動駕駛'),
+    ('vehicle', u'車輛參數'),
+    ('nav', u'導航'),
+    ('system', u'系統'),
+]
+
 SCHEMA = {
-    'manual_speed': (float, 0.5, 0.05, 1.0, u'手動最高速度', 'm/s'),
-    'autostart_mode': (str, 'lidar', [('none', u'不啟動'), ('lidar', u'手動模式'),
-                                      ('mapping', u'建圖模式'), ('nav', u'導航模式')],
-                       None, u'開機自動啟動', ''),
+    # ---- manual driving
+    'manual_speed': dict(type='float', default=0.5, min=0.05, max=1.0, step=0.05, unit='m/s',
+                         label=u'手動最高速度', group='drive', apply='now'),
+    # ---- vehicle (base-board driver, applied when a mode starts)
+    'steer_gain': dict(type='float', default=0.52, min=0.2, max=1.5, step=0.01, unit='',
+                       label=u'轉向校正係數', group='vehicle', apply='restart',
+                       help=u'前輪實際角度 ÷ 指令角度（2026-11-16 實測 0.52）'),
+    'wheelbase': dict(type='float', default=0.15, min=0.05, max=0.6, step=0.005, unit='m',
+                      label=u'軸距', group='vehicle', apply='restart',
+                      help=u'前後輪軸中心距離'),
+    'max_steer': dict(type='float', default=0.6, min=0.1, max=1.0, step=0.05, unit='rad',
+                      label=u'轉向指令上限', group='vehicle', apply='restart',
+                      help=u'送給下控板的最大轉向值（實際角度 = 此值 × 校正係數）'),
+    # ---- navigation (written into the Nav2 params when nav mode starts)
+    'nav_speed': dict(type='float', default=0.12, min=0.05, max=0.5, step=0.01, unit='m/s',
+                      label=u'導航速度', group='nav', apply='restart'),
+    'min_turn_radius': dict(type='float', default=0.55, min=0.2, max=2.0, step=0.05, unit='m',
+                            label=u'最小轉彎半徑', group='nav', apply='restart',
+                            help=u'路徑規劃用；實測約 0.47–0.5 m，略大一點比較好跟'),
+    'initial_x': dict(type='float', default=3.1, min=-1000, max=1000, step=0.01, unit='m',
+                      label=u'預設初始位置 X', group='nav', apply='restart'),
+    'initial_y': dict(type='float', default=-0.24, min=-1000, max=1000, step=0.01, unit='m',
+                      label=u'預設初始位置 Y', group='nav', apply='restart'),
+    'initial_yaw': dict(type='float', default=-3.13, min=-3.1416, max=3.1416, step=0.01, unit='rad',
+                        label=u'預設初始方向', group='nav', apply='restart'),
+    # ---- system
+    'autostart_mode': dict(type='choice', default='lidar', group='system', apply='boot',
+                           choices=[('none', u'不啟動'), ('lidar', u'手動模式'),
+                                    ('mapping', u'建圖模式'), ('nav', u'導航模式')],
+                           label=u'開機自動啟動'),
 }
 # Speed presets (gears) shown next to the drive controls; selecting one sets manual_speed.
-GEARS = [('slow', u'慢', 0.15), ('mid', u'中', 0.3), ('fast', u'快', 0.5)]
+GEARS = [('slow', u'慢', 0.15), ('mid', u'中', 0.3), ('fast', u'快', 0.8)]   # fast 0.5 -> 0.8 (user: faster)
 
 
 class ConfigError(Exception):
@@ -30,7 +65,7 @@ class ConfigStore(object):
     def __init__(self, log_fn):
         self._log = log_fn
         self._lock = threading.Lock()
-        self._values = dict((k, s[1]) for k, s in SCHEMA.items())
+        self._values = dict((k, s['default']) for k, s in SCHEMA.items())
         self._listeners = []
         self._load()
 
@@ -51,19 +86,21 @@ class ConfigStore(object):
 
     @staticmethod
     def _check(key, value):
-        typ, _, lo, hi, _, _ = SCHEMA[key]
-        if typ is str:
-            if value not in [c[0] for c in lo]:
-                raise ConfigError(u'必須是：' + u'、'.join(c[1] for c in lo))
+        s = SCHEMA[key]
+        if s['type'] == 'choice':
+            if value not in [c[0] for c in s['choices']]:
+                raise ConfigError(u'必須是：' + u'、'.join(c[1] for c in s['choices']))
             return value
+        if isinstance(value, bool):
+            raise ConfigError(u'必須是數字')
         try:
-            v = typ(value)
+            v = float(value)
         except (TypeError, ValueError):
             raise ConfigError(u'必須是數字')
-        if typ is float and v != v:
+        if v != v:
             raise ConfigError(u'必須是數字')
-        if v < lo or v > hi:
-            raise ConfigError(u'範圍 %s – %s' % (lo, hi))
+        if v < s['min'] or v > s['max']:
+            raise ConfigError(u'範圍 %s – %s' % (s['min'], s['max']))
         return v
 
     def get(self, key):
@@ -77,11 +114,15 @@ class ConfigStore(object):
     def schema(self):
         out = {}
         for k, s in SCHEMA.items():
-            if s[0] is str:
-                out[k] = {'default': s[1], 'choices': [list(c) for c in s[2]], 'label': s[4]}
-            else:
-                out[k] = {'default': s[1], 'min': s[2], 'max': s[3], 'label': s[4], 'unit': s[5]}
+            d = dict(s)
+            if 'choices' in d:
+                d['choices'] = [list(c) for c in d['choices']]
+            out[k] = d
         return out
+
+    @staticmethod
+    def groups():
+        return [list(g) for g in GROUPS]
 
     @staticmethod
     def gears():
@@ -101,7 +142,7 @@ class ConfigStore(object):
             try:
                 checked[k] = self._check(k, v)
             except ConfigError as e:
-                raise ConfigError(u'%s：%s' % (SCHEMA[k][4], e))
+                raise ConfigError(u'%s：%s' % (SCHEMA[k]['label'], e))
         with self._lock:
             self._values.update(checked)
             values = dict(self._values)

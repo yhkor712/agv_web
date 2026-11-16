@@ -45,7 +45,6 @@ PING_INTERVAL = 15.0
 LOG_RING = 500
 LOG_ON_CONNECT = 100
 CLIENT_QUEUE_MAX = 300
-INITIAL_POSE_DEFAULT = {'x': 3.1, 'y': -0.24, 'yaw': -3.13}
 # SSE sockets: a send blocked this long (client gone, buffers full) aborts the stream, and
 # TCP_USER_TIMEOUT drops a connection whose sent data stays unacknowledged this long.
 SSE_SEND_TIMEOUT = 15.0
@@ -132,6 +131,7 @@ hw = HwMonitor(hub.log)
 pm.hw = hw
 sysmon = SysMonitor()
 settings = ConfigStore(hub.log)
+pm.settings = settings
 safety = Safety(bridge, pm, hw, sysmon, hub.log)
 
 
@@ -200,14 +200,13 @@ def _env_float(name, default):
         return float(default)
 
 
-# Steering geometry for the web controls (same values agv_base.py uses): the page turns a
-# steering-stick position into the yaw rate that makes agv_base command that wheel angle.
-STEER_GEOMETRY = {
-    'wheelbase': _env_float('AGV_WHEELBASE', '0.15'),
-    # largest front-wheel angle actually reached = clamp sent to the board x measured gain
-    'max_angle': round(_env_float('AGV_MAX_STEER', '0.6') * _env_float('AGV_STEER_GAIN', '1.0'), 4),
-    'v_min': 0.05,          # agv_base V_MIN_FOR_STEER
-}
+def steer_geometry():
+    """Steering geometry for the web controls (same values agv_base.py gets from the settings):
+    the page turns a steering-stick position into the yaw rate that makes agv_base command that
+    wheel angle. max_angle = largest real front-wheel angle = clamp sent to the board x gain."""
+    c = settings.all()
+    return {'wheelbase': c['wheelbase'], 'max_angle': round(c['max_steer'] * c['steer_gain'], 4),
+            'v_min': 0.05}          # agv_base V_MIN_FOR_STEER
 
 
 def config_payload():
@@ -219,11 +218,13 @@ def config_payload():
         'limits': {'manual_v': settings.get('manual_speed'), 'manual_w': MANUAL_W_MAX},
         'settings': settings.all(),
         'settings_schema': settings.schema(),
+        'settings_groups': settings.groups(),
         'gears': settings.gears(),
-        'steer': dict(STEER_GEOMETRY),
+        'steer': steer_geometry(),
         'profiles': pm.profile_names(),
         'profile_info': pm.profile_info(),
-        'initial_pose_default': dict(INITIAL_POSE_DEFAULT),
+        'initial_pose_default': {'x': settings.get('initial_x'), 'y': settings.get('initial_y'),
+                                 'yaw': settings.get('initial_yaw')},
     }
 
 

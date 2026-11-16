@@ -29,6 +29,10 @@ def port_args():
         DeclareLaunchArgument('base_port', default_value='/dev/ttyUSB1'),
         # steer_angle | yaw_rate : meaning of the 2nd command float (see agv_base.py)
         DeclareLaunchArgument('base_mode', default_value='steer_angle'),
+        # vehicle parameters (web panel settings, see config_store.py)
+        DeclareLaunchArgument('steer_gain', default_value='0.52'),
+        DeclareLaunchArgument('wheelbase', default_value='0.15'),
+        DeclareLaunchArgument('max_steer', default_value='0.6'),
     ]
 
 
@@ -53,7 +57,10 @@ def base_driver():
     return ExecuteProcess(
         name='agv_base',
         cmd=['python3', BASE_DRIVER, LaunchConfiguration('base_port'),
-             '--mode', LaunchConfiguration('base_mode')],
+             '--mode', LaunchConfiguration('base_mode'),
+             '--steer-gain', LaunchConfiguration('steer_gain'),
+             '--wheelbase', LaunchConfiguration('wheelbase'),
+             '--max-steer', LaunchConfiguration('max_steer')],
         output='screen',
         respawn=True,
         respawn_delay=3.0,

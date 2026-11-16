@@ -281,9 +281,83 @@
     }
     if (Array.isArray(e.detail && e.detail.gears)) gears = e.detail.gears;
     renderGears();
+    renderForm(e.detail || {});
     if (typeof sets.autostart_mode === 'string') autostart = sets.autostart_mode;
     renderAutostart(sc.autostart_mode && sc.autostart_mode.choices);
   });
+
+  // ---- generic settings form: every number setting of these groups, from the server schema
+  const FORM_GROUPS = ['vehicle', 'nav'];
+  let formKey = '';
+  function renderForm(cfg) {
+    const schema = cfg.settings_schema || {}, values = cfg.settings || {}, groups = cfg.settings_groups || [];
+    const box = $('settingsForm');
+    const key = JSON.stringify([Object.keys(schema), groups]);
+    if (key !== formKey) {
+      formKey = key;
+      box.textContent = '';
+      groups.filter((g) => FORM_GROUPS.indexOf(g[0]) >= 0).forEach((g) => {
+        const keys = Object.keys(schema).filter((k) => schema[k].group === g[0] && schema[k].type === 'float');
+        if (!keys.length) return;
+        const h = document.createElement('h2');
+        h.textContent = g[1];
+        box.appendChild(h);
+        const form = document.createElement('form');
+        form.className = 'set-form';
+        form.noValidate = true;
+        keys.forEach((k) => {
+          const s = schema[k];
+          const row = document.createElement('label');
+          row.className = 'set-field';
+          row.innerHTML = '<span class="sf-label"></span><span class="sf-input"><input type="number" inputmode="decimal"><i></i></span><small></small>';
+          row.querySelector('.sf-label').textContent = s.label;
+          const inp = row.querySelector('input');
+          inp.name = k; inp.min = s.min; inp.max = s.max; inp.step = s.step || 'any';
+          row.querySelector('i').textContent = s.unit || '';
+          row.querySelector('small').textContent = s.help || '';
+          inp.addEventListener('input', () => { form.querySelector('button').disabled = !formDirty(form); });
+          form.appendChild(row);
+        });
+        const foot = document.createElement('div');
+        foot.className = 'set-foot';
+        const note = document.createElement('span');
+        note.className = 'hint';
+        note.textContent = keys.some((k) => schema[k].apply === 'restart') ? '儲存後，下次啟動模式時生效' : '';
+        const btn = document.createElement('button');
+        btn.type = 'submit';
+        btn.className = 'btn primary small';
+        btn.textContent = '儲存';
+        btn.disabled = true;
+        foot.appendChild(note);
+        foot.appendChild(btn);
+        form.appendChild(foot);
+        form.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const changes = {};
+          form.querySelectorAll('input').forEach((i) => {
+            if (i.dataset.server !== i.value) changes[i.name] = Number(i.value);
+          });
+          if (!Object.keys(changes).length) return;
+          btn.disabled = true;
+          if (await saveSettings(changes, '已儲存' + g[1] + '（下次啟動模式時生效）')) {
+            form.querySelectorAll('input').forEach((i) => { i.dataset.server = i.value; });
+          } else btn.disabled = false;
+        });
+        box.appendChild(form);
+      });
+    }
+    box.querySelectorAll('input[name]').forEach((i) => {
+      const v = values[i.name];
+      if (!isNum(v)) return;
+      const sv = String(v);
+      const wasClean = i.dataset.server === undefined || i.value === i.dataset.server;
+      i.dataset.server = sv;
+      if (wasClean && document.activeElement !== i) i.value = sv;   // keep what the user is typing
+    });
+  }
+  function formDirty(form) {
+    return Array.prototype.some.call(form.querySelectorAll('input'), (i) => i.value !== i.dataset.server);
+  }
 
   // ------------------------------------------------------------------ state stream
   let pending = null;
