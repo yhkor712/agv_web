@@ -1601,19 +1601,25 @@
       .catch(() => { /* SSE state carries it too */ });
   }
 
+  // Car-like steering: left/right always means front wheels left/right, also when reversing.
+  // /cmd_vel.angular.z is the body yaw rate; for an Ackermann car backing up with the wheels
+  // turned left the body turns clockwise (w < 0), so w flips sign when v < 0.
+  function carSteer(v, steer) { return v < 0 ? -steer : steer; }
   function cmdNow() {
     if (drive.latched) return { v: 0, w: 0 };
     const lv = S.limits.manual_v, lw = S.limits.manual_w;
     if (drive.joyId !== null) {
       const dz = 0.1;
       const shape = (a) => (Math.abs(a) < dz ? 0 : Math.sign(a) * (Math.abs(a) - dz) / (1 - dz));
-      // up = forward (+v); left = turn left (+w)
-      return { v: r3(clamp(-shape(drive.jy), -1, 1) * lv), w: r3(clamp(-shape(drive.jx), -1, 1) * lw) };
+      // up = forward (+v); left = front wheels left
+      const v = r3(clamp(-shape(drive.jy), -1, 1) * lv);
+      return { v: v, w: r3(carSteer(v, clamp(-shape(drive.jx), -1, 1) * lw)) };
     }
     const k = drive.keys;
     const f = (k.has('up') ? 1 : 0) - (k.has('down') ? 1 : 0);
     const t = (k.has('left') ? 1 : 0) - (k.has('right') ? 1 : 0);
-    return { v: r3(f * lv), w: r3(t * lw) };
+    const v = r3(f * lv);
+    return { v: v, w: r3(carSteer(v, t * lw)) };
   }
   function inputHeld() { return drive.joyId !== null || drive.keys.size > 0; }
   function driveActive() { return !drive.latched && inputHeld(); }
