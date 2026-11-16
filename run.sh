@@ -4,13 +4,15 @@
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
 H="${HOME:-/home/ubuntu}"
+# local_setup.bash (not setup.bash): setup.bash re-sources the underlays each workspace was built
+# against, which used to pull in the redundant source build ~/ros2_galactic.
+# Keep this list in sync with ROS_SETUP_FILES in process_manager.py.
 for f in \
     /opt/ros/galactic/setup.bash \
-    "$H/SLAM/rplidar_ros2/install/setup.bash" \
-    "$H/SLAM/nav_car/install/setup.bash" \
-    "$H/SLAM/my_test_py/install/setup.bash" \
-    "$H/SLAM/teb_local_planner/install/setup.bash" \
-    "$H/SLAM/serial_ws/install/setup.bash"; do
+    "$H/SLAM/costmap_converter/install/local_setup.bash" \
+    "$H/SLAM/teb_local_planner/install/local_setup.bash" \
+    "$H/SLAM/nav_car/install/local_setup.bash" \
+    "$H/SLAM/serial_ws/install/local_setup.bash"; do
     if [ -f "$f" ]; then
         # shellcheck disable=SC1090
         source "$f"

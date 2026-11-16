@@ -19,13 +19,13 @@ import time
 
 HOME = os.path.expanduser('~')
 
+# Same list as run.sh. local_setup.bash avoids re-sourcing each workspace's build-time underlays.
 ROS_SETUP_FILES = [
     '/opt/ros/galactic/setup.bash',
-    os.path.join(HOME, 'SLAM/rplidar_ros2/install/setup.bash'),
-    os.path.join(HOME, 'SLAM/nav_car/install/setup.bash'),
-    os.path.join(HOME, 'SLAM/my_test_py/install/setup.bash'),
-    os.path.join(HOME, 'SLAM/teb_local_planner/install/setup.bash'),
-    os.path.join(HOME, 'SLAM/serial_ws/install/setup.bash'),
+    os.path.join(HOME, 'SLAM/costmap_converter/install/local_setup.bash'),
+    os.path.join(HOME, 'SLAM/teb_local_planner/install/local_setup.bash'),
+    os.path.join(HOME, 'SLAM/nav_car/install/local_setup.bash'),
+    os.path.join(HOME, 'SLAM/serial_ws/install/local_setup.bash'),
 ]
 
 SERIAL_DEVICES = ['/dev/ttyUSB0', '/dev/ttyUSB1']
@@ -480,9 +480,9 @@ class ProcessManager(object):
     @staticmethod
     def _env_already_sourced():
         """True if the inherited environment (run.sh) already has the ROS workspaces.
-        Sourcing all six setup.bash files takes several seconds on the Pi, so skip it if possible."""
+        Sourcing the setup files takes several seconds on the Pi, so skip it if possible."""
         app = os.environ.get('AMENT_PREFIX_PATH', '')
-        return all(k in app for k in ('galactic', 'rplidar_ros', 'nav_car'))
+        return all(k in app for k in ('galactic', 'teb_local_planner', 'nav_car', 'serial_port'))
 
     def _build_script(self, cmd):
         parts = []
