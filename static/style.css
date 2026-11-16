@@ -432,6 +432,21 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 .slider.latched .slider-knob { background: var(--muted); }
 .slider.latched { border-color: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 45%, transparent); }
 
+/* floating sticks (landscape, two-thumb mode): pressing anywhere in the left / right zone
+   moves the throttle / steering slider under the finger (app.js); at rest the sliders stay
+   faded at their home position as a hint. Zones are off while a map tool is selected, so
+   every tap can reach the map. */
+.drive-zone { display: none; position: absolute; z-index: 4; touch-action: none; }
+.zone-l { left: 0; width: 42%; top: calc(var(--gap) + 84px); bottom: 0; }
+.zone-r { right: 0; width: 42%; top: calc(var(--gap) + 84px); bottom: 0; }
+.slider { transition: translate .18s ease-out, opacity .15s; }
+@media (orientation: landscape) {
+  body[data-ctl="dual"][data-tool="pan"] .drive-zone { display: block; }
+  body[data-ctl="dual"][data-tool="pan"] .slider { pointer-events: none; opacity: .45; }
+  body[data-ctl="dual"][data-tool="pan"] .slider.floating,
+  body[data-ctl="dual"][data-tool="pan"] .slider.active { opacity: 1; }
+}
+
 /* control mode (ui.js sets body[data-ctl]) */
 body[data-ctl="dual"] .joy { display: none; }
 body[data-ctl="joy"] .slider, body[data-ctl="joy"] .steer-dock { display: none; }

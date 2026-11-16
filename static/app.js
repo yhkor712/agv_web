@@ -1492,6 +1492,7 @@
   // ------------------------------------------------------------------ tools / buttons
   function setTool(t) {
     S.tool = t;
+    document.body.dataset.tool = t;    // CSS: drive zones only while panning (taps go to the map)
     document.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
     canvas.classList.toggle('drawing', t !== 'pan');
     updateWpBar();
@@ -1854,8 +1855,12 @@
   const sliders = [];
   function placeSliders() { sliders.forEach((sl) => sl.place()); }
   const buzz = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* ignore */ } };
-  function makeSlider(el, knobEl, axis, idKey, valKey, label) {
+  // zone (optional): a larger touch area. Pressing inside it moves the whole slider so its
+  // centre is under the finger (floating stick, landscape); on release it slides back home.
+  // The slider itself also accepts touches (portrait / zones hidden by CSS).
+  function makeSlider(el, knobEl, axis, idKey, valKey, label, zone) {
     let origin = 0;
+    let holder = null;               // element that owns the pointer capture
     const fill = el.querySelector('.sl-fill');
     const travel = () => {
       const r = el.getBoundingClientRect();
@@ -1879,6 +1884,21 @@
         el.dataset.dir = val > 0.02 ? 'pos' : val < -0.02 ? 'neg' : '';
       }
     }
+    function floatTo(e) {            // centre the slider on the finger
+      el.style.transition = 'none';
+      el.style.translate = '0px 0px';
+      const r = el.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      el.style.translate = dx.toFixed(1) + 'px ' + dy.toFixed(1) + 'px';
+      void el.offsetWidth;           // apply without animation, then re-enable it for going home
+      el.style.transition = '';
+      el.classList.add('floating');
+    }
+    function goHome() {
+      if (!el.classList.contains('floating')) return;
+      el.classList.remove('floating');
+      el.style.translate = '0px 0px';
+    }
     let lastSign = 0;
     function fromEvent(e) {
       if (drive.latched) return;   // latched: stays centred, nothing is commanded
@@ -1893,41 +1913,52 @@
       drive[idKey] = null;
       drive[valKey] = 0;
       el.classList.remove('active');
-      try { if (el.hasPointerCapture && el.hasPointerCapture(id)) el.releasePointerCapture(id); } catch (err) { /* ignore */ }
+      try { if (holder && holder.hasPointerCapture && holder.hasPointerCapture(id)) holder.releasePointerCapture(id); } catch (err) { /* ignore */ }
+      holder = null;
       place();
+      goHome();
       driveUpdate();
     }
-    el.addEventListener('pointerdown', (e) => {
+    function onDown(e) {
       if (drive[idKey] !== null) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
-      try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      holder = e.currentTarget;
+      try { holder.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       drive[idKey] = e.pointerId;    // tracked even when latched, to know when it is released
       origin = coord(e);
       lastSign = 0;
+      if (holder === zone) floatTo(e);
       el.classList.add('active');
       buzz(10);
       fromEvent(e);
       driveUpdate();
-    });
-    el.addEventListener('pointermove', (e) => {
+    }
+    const onMove = (e) => {
       if (e.pointerId !== drive[idKey]) return;
       fromEvent(e);
       sendSoon();
-    });
+    };
     const onEnd = (e) => { if (e.pointerId === drive[idKey]) release(); };
-    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, onEnd));
+    [el, zone].forEach((t) => {
+      if (!t) return;
+      t.addEventListener('pointerdown', onDown);
+      t.addEventListener('pointermove', onMove);
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => t.addEventListener(ev, onEnd));
+      t.addEventListener('contextmenu', (e) => e.preventDefault());
+    });
     window.addEventListener('pointerup', onEnd, true);
     window.addEventListener('pointercancel', onEnd, true);
-    el.addEventListener('contextmenu', (e) => e.preventDefault());
     const sl = { place: place, release: release };
     sliders.push(sl);
     return sl;
   }
   makeSlider($('thr'), $('thrKnob'), 'y', 'thrId', 'thr',
-    (a) => { const v = throttleCurve(a) * S.limits.manual_v; return Math.abs(v) < 0.005 ? '0' : Math.abs(v).toFixed(2); });
+    (a) => { const v = throttleCurve(a) * S.limits.manual_v; return Math.abs(v) < 0.005 ? '0' : Math.abs(v).toFixed(2); },
+    $('zoneL'));
   makeSlider($('str'), $('strKnob'), 'x', 'strId', 'str',
-    (a) => { const d = Math.round(Math.abs(steerCurve(a)) * S.steer.max_angle * 180 / Math.PI); return d + '°'; });
+    (a) => { const d = Math.round(Math.abs(steerCurve(a)) * S.steer.max_angle * 180 / Math.PI); return d + '°'; },
+    $('zoneR'));
   window.addEventListener('resize', placeSliders);
 
   const KEYMAP = {
