@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>AGV 控制台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='4' width='12' height='8' rx='2' fill='%232563eb'/%3E%3Cpath d='M8 1l3 3H5z' fill='%232563eb'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="brand-full">AGV 控制台</span><span class="brand-short">AGV</span></div>
+  <div id="conn" class="conn" data-state="connecting" title="即時資料連線 (SSE)">
+    <span class="dot"></span><span id="connText">連線中…</span>
+  </div>
+  <div id="navChip" class="chip" hidden></div>
+  <button id="estop" class="estop" type="button" title="緊急停止（空白鍵）">緊急停止</button>
+  <div id="stopBanner" class="stop-banner" role="status" aria-live="assertive" hidden>
+    <span id="stopBannerText"></span>
+    <button type="button" id="stopRetry" class="btn small" hidden>再送一次</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="map-wrap" aria-label="地圖">
+    <div class="toolbar" role="toolbar" aria-label="地圖工具">
+      <div class="seg" role="radiogroup" aria-label="工具模式">
+        <button type="button" class="tool" data-tool="pan" aria-pressed="true">平移</button>
+        <button type="button" class="tool" data-tool="initial" aria-pressed="false">設定初始位置</button>
+        <button type="button" class="tool" data-tool="goal" aria-pressed="false">導航目標</button>
+        <button type="button" class="tool" data-tool="wp" aria-pressed="false">路徑點</button>
+      </div>
+      <button type="button" id="cancelNav" class="btn warn" disabled>取消導航</button>
+    </div>
+
+    <div id="canvasBox" class="canvas-box">
+      <canvas id="map"></canvas>
+      <div id="viewLabel" class="overlay ov-tl"></div>
+      <div id="mapHint" class="overlay ov-hint" hidden></div>
+      <div id="cursorPos" class="overlay ov-br"></div>
+      <div class="map-ctrls">
+        <button type="button" id="zoomIn" class="icon-btn" title="放大" aria-label="放大">＋</button>
+        <button type="button" id="zoomOut" class="icon-btn" title="縮小" aria-label="縮小">－</button>
+        <button type="button" id="centerBtn" class="icon-btn txt" title="置中於機器人">置中</button>
+        <button type="button" id="followBtn" class="icon-btn txt" aria-pressed="false" title="跟隨機器人">跟隨</button>
+        <button type="button" id="fitBtn" class="icon-btn txt" title="顯示整張地圖">全圖</button>
+        <button type="button" id="viewBtn" class="icon-btn txt" title="切換視圖：自動 / 地圖 / 光達"><span class="vb-k">視圖:</span><span id="viewBtnVal" class="vb-v">自動</span></button>
+      </div>
+    </div>
+
+    <div id="wpBar" class="wp-bar" hidden>
+      <span>路徑點：<b id="wpCount">0</b> 個</span>
+      <button type="button" id="wpUndo" class="btn">復原</button>
+      <button type="button" id="wpClear" class="btn">清除</button>
+      <button type="button" id="wpRun" class="btn primary">執行</button>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="panel" aria-labelledby="hDrive">
+      <h2 id="hDrive">手動控制</h2>
+      <div class="drive">
+        <div id="joy" class="joy" aria-label="搖桿：上前進、下後退、左右轉向" role="application">
+          <div class="joy-ring"></div>
+          <div id="joyKnob" class="joy-knob"></div>
+        </div>
+        <dl class="kv drive-kv">
+          <dt>指令 v</dt><dd id="cmdV">0.00 m/s</dd>
+          <dt>指令 ω</dt><dd id="cmdW">0.00 rad/s</dd>
+          <dt>實際 v</dt><dd id="odomV">—</dd>
+          <dt>實際 ω</dt><dd id="odomW">—</dd>
+          <dt>手動</dt><dd id="manualState">—</dd>
+          <dt>上限</dt><dd id="limitsText">—</dd>
+        </dl>
+      </div>
+      <p class="hint desk-only">鍵盤：W/S 或 ↑/↓ 前後、A/D 或 ←/→ 轉向、空白鍵＝緊急停止。放開即停止；緊急停止後須放開所有按鍵與搖桿才能再操作。</p>
+    </section>
+
+    <section class="panel" aria-labelledby="hProc">
+      <h2 id="hProc">程序</h2>
+      <div id="procList" class="proc-list"></div>
+      <p class="hint">手動、建圖、導航三種模式互斥：啟動其中一個會先停止正在執行的其他模式。三種模式都會啟動底盤，搖桿都能用。</p>
+    </section>
+
+    <section class="panel" aria-labelledby="hMaps">
+      <div class="panel-head">
+        <h2 id="hMaps">地圖</h2>
+        <button type="button" id="mapsRefresh" class="btn small">重新整理</button>
+      </div>
+      <p class="hint how">建立新地圖：啟動建圖模式 → 用搖桿慢慢繞場地一圈 → 輸入名稱儲存 → 設為導航地圖 → 啟動導航模式 → 用「設定初始位置」標出車子位置。</p>
+      <form id="mapSaveForm" class="map-save" novalidate autocomplete="off">
+        <input type="text" id="mapName" maxlength="40" placeholder="名稱，如 office_1" aria-label="新地圖名稱" aria-describedby="mapSaveMsg" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="done">
+        <button type="submit" id="mapSaveBtn" class="btn primary" disabled>儲存目前地圖</button>
+      </form>
+      <div id="mapSaveMsg" class="field-msg" role="status" aria-live="polite"></div>
+      <div id="mapList" class="map-list" aria-label="地圖清單"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="hStatus">
+      <h2 id="hStatus">狀態</h2>
+      <dl class="kv status-kv">
+        <dt>即時連線</dt><dd id="stConn">—</dd>
+        <dt>ROS</dt><dd id="stRos">—</dd>
+        <dt>Nav2</dt><dd id="stNav2">—</dd>
+        <dt>定位</dt><dd id="stLoc">—</dd>
+        <dt>導航狀態</dt><dd id="stNav">—</dd>
+        <dt>剩餘距離</dt><dd id="stDist">—</dd>
+        <dt>預計時間</dt><dd id="stEta">—</dd>
+        <dt>位置</dt><dd id="stPose">—</dd>
+        <dt>里程計</dt><dd id="stOdom">—</dd>
+        <dt>光達頻率</dt><dd id="stScanHz">—</dd>
+        <dt>里程計頻率</dt><dd id="stOdomHz">—</dd>
+        <dt>地圖</dt><dd id="stMap">—</dd>
+        <dt>ROS 網域</dt><dd id="stDomain">—</dd>
+        <dt>急停序號</dt><dd id="stEpoch">—</dd>
+      </dl>
+    </section>
+
+    <section class="panel log-panel" aria-labelledby="hLog">
+      <div class="log-head">
+        <h2 id="hLog">日誌</h2>
+        <select id="logFilter" aria-label="依來源篩選">
+          <option value="all">全部來源</option>
+          <option value="lidar">lidar</option>
+          <option value="mapping">mapping</option>
+          <option value="nav">nav</option>
+          <option value="server">server</option>
+          <option value="ros">ros</option>
+        </select>
+        <label class="chk"><input type="checkbox" id="logAuto" checked> 自動捲動</label>
+        <button type="button" id="logClear" class="btn small">清除</button>
+      </div>
+      <div id="log" class="log" data-filter="all" role="log" aria-live="off"></div>
+    </section>
+  </aside>
+</main>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

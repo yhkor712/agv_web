@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.log
+# 运行时生成 / 每台车不同
+.agv_ports.json
+.nav_params.yaml
+maps/selected.json
