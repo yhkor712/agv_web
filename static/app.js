@@ -674,7 +674,7 @@
     const name = mapNameEl.value.trim();
     mapSaveBtn.disabled = MAPS.saving || !running;
     mapNameEl.disabled = MAPS.saving;
-    setText(mapSaveBtn, MAPS.saving ? '儲存中…' : '儲存目前地圖');
+    setText(mapSaveBtn, MAPS.saving ? '儲存中…' : '儲存');
     mapSaveBtn.classList.toggle('busy', MAPS.saving);
     let text = '', kind = '';
     if (MAPS.saving) { text = '正在儲存「' + MAPS.saving + '」，約需 15 秒，請勿關閉頁面…'; kind = 'warnc'; }

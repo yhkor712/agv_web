@@ -1,0 +1,13 @@
+{
+  "name": "AGV 控制台",
+  "short_name": "AGV",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0f141b",
+  "theme_color": "#18202a",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
