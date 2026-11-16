@@ -1950,7 +1950,13 @@
       driveUpdate();
     }
     function onDown(e) {
-      if (drive[idKey] !== null) return;
+      if (drive[idKey] !== null) {
+        // A finger we still think is down but whose capture is gone (its pointerup/cancel was
+        // swallowed, e.g. by an iOS system gesture) would block this control forever: drop it.
+        const stale = !holder || !holder.hasPointerCapture || !holder.hasPointerCapture(drive[idKey]);
+        if (!stale || e.pointerId === drive[idKey]) return;
+        release();
+      }
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       if (refuseDrive()) return;
