@@ -20,6 +20,7 @@ services:
       AGV_DOMAIN_ID: "1"
       AGV_WEB_PORT: "8080"
       AGV_BASE_MODE: steer_angle  # steer_angle | yaw_rate (see agv_base.py)
+      AGV_STEER_GAIN: "0.52"      # actual / commanded front-wheel angle (ground test 2026-11-16)
       HOME: /home/ubuntu
     volumes:
       - /home/ubuntu/agv_web:/home/ubuntu/agv_web

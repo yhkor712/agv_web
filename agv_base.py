@@ -9,20 +9,24 @@ Subscribes /cmd_vel (geometry_msgs/Twist: linear.x = v [m/s], angular.z = yaw ra
 Publishes /odom (twist only is meaningful; the EKF fuses v + /imu and publishes odom->base_link)
 and /imu (frame imu_link).
 
-What the 2nd command float means depends on the board firmware (unknown, see tools/base_probe.py):
-  --mode steer_angle  (default) send the front-wheel steering angle delta = atan(L*w/v). The old
-                      Nav2 setup (TEB with cmd_angle_instead_rotvel) sent steering angles.
-  --mode yaw_rate     send w unchanged.
+The 2nd command float is a steering angle (ground test 2026-11-16 with the gyro):
+  --mode steer_angle  (default) send delta = atan(L*w/v) / steer_gain, clamped to +-max_steer.
+  --mode yaw_rate     send w unchanged (kept for other boards).
+steer_gain = actual front-wheel angle / commanded value. Measured ~0.52 on this car (the wheels
+turn about half of the commanded angle); with the 0.6 clamp the tightest turn is ~0.47-0.5 m.
+The 2nd float the board sends back is NOT the steering angle (it looks like an encoder-based yaw
+rate and is noisy with the wheels lifted), so /odom angular.z uses the bias-corrected gyro.
 
 Improvements over the old node: re-synchronising frame parser with plausibility checks,
 cmd_vel watchdog (zero after --cmd-timeout s without commands), gyro bias measured at start,
 automatic reconnect when the USB serial adapter disappears, no per-command printing.
 
 Usage: agv_base.py <port> [--mode steer_angle|yaw_rate] [--wheelbase 0.15] [--max-steer 0.6]
-                          [--cmd-timeout 0.5]
+                          [--steer-gain $AGV_STEER_GAIN or 1.0] [--cmd-timeout 0.5]
 """
 import argparse
 import math
+import os
 import signal
 import struct
 import sys
@@ -92,6 +96,7 @@ class AgvBase(Node):
         self.mode = args.mode
         self.wheelbase = args.wheelbase
         self.max_steer = args.max_steer
+        self.steer_gain = args.steer_gain
         self.cmd_timeout = args.cmd_timeout
 
         self.odom_pub = self.create_publisher(Odometry, 'odom', 20)
@@ -114,8 +119,9 @@ class AgvBase(Node):
         self.create_timer(0.01, self.poll)          # serial RX, 100 Hz
         self.create_timer(0.1, self.watchdog)       # cmd timeout, 10 Hz
         self.create_timer(10.0, self.report)
-        log('port %s, mode %s, wheelbase %.3f m, max steer %.2f rad, cmd timeout %.2f s'
-            % (self.port, self.mode, self.wheelbase, self.max_steer, self.cmd_timeout))
+        log('port %s, mode %s, wheelbase %.3f m, max steer %.2f rad, steer gain %.2f, '
+            'cmd timeout %.2f s' % (self.port, self.mode, self.wheelbase, self.max_steer,
+                                    self.steer_gain, self.cmd_timeout))
 
     # ------------------------------------------------------------------ serial
     def open(self):
@@ -174,7 +180,8 @@ class AgvBase(Node):
         if abs(w) < 1e-6:
             return v, 0.0
         v_eff = math.copysign(max(abs(v), V_MIN_FOR_STEER), v if v != 0.0 else 1.0)
-        return v, clamp(math.atan(self.wheelbase * w / v_eff), self.max_steer)
+        delta = math.atan(self.wheelbase * w / v_eff)       # wanted front-wheel angle
+        return v, clamp(delta / self.steer_gain, self.max_steer)
 
     def on_cmd(self, msg):
         v, w = float(msg.linear.x), float(msg.angular.z)
@@ -224,10 +231,7 @@ class AgvBase(Node):
         # An Ackermann car cannot turn while stopped: report zero yaw rate at v == 0 (as the old
         # node did) so the EKF heading does not drift while parked.
         wz = 0.0 if abs(v) < 1e-6 else -(gz - (self.bias or 0.0))
-        if self.mode == 'yaw_rate':
-            w_odom = x2
-        else:
-            w_odom = v * math.tan(x2) / self.wheelbase
+        w_odom = x2 if self.mode == 'yaw_rate' else wz
         stamp = self.get_clock().now().to_msg()
 
         o = Odometry()
@@ -274,6 +278,8 @@ def main():
     ap.add_argument('port')
     ap.add_argument('--mode', choices=('steer_angle', 'yaw_rate'), default='steer_angle')
     ap.add_argument('--wheelbase', type=float, default=0.15)
+    ap.add_argument('--steer-gain', type=float,
+                    default=float(os.environ.get('AGV_STEER_GAIN', '1.0')))
     ap.add_argument('--max-steer', type=float, default=0.6)
     ap.add_argument('--cmd-timeout', type=float, default=0.5)
     args, _ = ap.parse_known_args(remove_ros_args(sys.argv)[1:])
