@@ -359,10 +359,123 @@
     return Array.prototype.some.call(form.querySelectorAll('input'), (i) => i.value !== i.dataset.server);
   }
 
+  // ------------------------------------------------------------------ base-board link quality
+  function renderLink(st) {
+    const bl = st.base_link || {};
+    const el = $('baseLink');
+    if (!isNum(bl.frames_10s) || !isNum(bl.age) || bl.age > 25) {
+      setText(el, '下控板通訊：—');
+      el.dataset.level = '';
+      return;
+    }
+    const fps = bl.frames_10s / 10;
+    setText(el, '下控板通訊：' + fps.toFixed(1) + ' 幀/秒，最近 10 秒丟棄 ' + bl.dropped_10s + ' 位元組' +
+      (bl.dropped_10s ? '（線路雜訊或接觸不良）' : '（良好）'));
+    el.dataset.level = bl.dropped_10s > 100 ? 'bad' : bl.dropped_10s ? 'warn' : 'ok';
+  }
+
+  // ------------------------------------------------------------------ trends (last 5 min, 1 Hz)
+  const TREND_N = 300;
+  const trend = { t: [], speed: [], scan: [], odom: [], temp: [] };
+  let latest = null;
+  function sampleTrend() {
+    if (!latest) return;
+    const st = latest;
+    const push = (k, v) => { trend[k].push(isNum(v) ? v : null); if (trend[k].length > TREND_N) trend[k].shift(); };
+    push('speed', st.vel && isNum(st.vel.v) ? Math.abs(st.vel.v) : null);
+    push('scan', (st.rates || {}).scan_hz);
+    push('odom', (st.rates || {}).odom_hz);
+    push('temp', (st.sys || {}).cpu_temp);
+  }
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  function drawChart(id, series, opts) {
+    const cv = $(id);
+    if (!cv) return;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    let lo = opts.min, hi = opts.max;
+    series.forEach((sr) => sr.data.forEach((v) => {
+      if (v == null) return;
+      if (opts.autoMax && v > hi) hi = v;
+      if (opts.autoMin && v < lo) lo = v;
+    }));
+    if (hi - lo < 1e-6) hi = lo + 1;
+    c.strokeStyle = css('--border');
+    c.lineWidth = 1;
+    c.setLineDash([3, 4]);
+    [0.25, 0.5, 0.75].forEach((f) => { c.beginPath(); c.moveTo(0, h * f); c.lineTo(w, h * f); c.stroke(); });
+    c.setLineDash([]);
+    c.fillStyle = css('--muted');
+    c.font = '10px ' + css('--mono');
+    c.textBaseline = 'top';
+    c.fillText(opts.fmt(hi), 3, 2);
+    c.textBaseline = 'bottom';
+    c.fillText(opts.fmt(lo), 3, h - 2);
+    series.forEach((sr) => {
+      const n = sr.data.length;
+      if (n < 2) return;
+      c.strokeStyle = css(sr.color);
+      c.lineWidth = 2;
+      c.lineJoin = 'round';
+      c.beginPath();
+      let pen = false;
+      sr.data.forEach((v, i) => {
+        if (v == null) { pen = false; return; }
+        const x = w - (n - 1 - i) * (w / (TREND_N - 1));
+        const y = h - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (h - 4) - 2;
+        if (pen) c.lineTo(x, y); else c.moveTo(x, y);
+        pen = true;
+      });
+      c.stroke();
+    });
+  }
+  const last = (a) => { for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) return a[i]; return null; };
+  function drawTrends() {
+    const visible = window.AGVUI && window.AGVUI.drawerVisible() && window.AGVUI.curTab() === 'dash';
+    if (!visible) return;
+    drawChart('trSpeed', [{ data: trend.speed, color: '--accent' }],
+      { min: 0, max: 0.3, autoMax: true, fmt: (v) => v.toFixed(2) + ' m/s' });
+    drawChart('trRates', [{ data: trend.odom, color: '--ok' }, { data: trend.scan, color: '--cv-laser' }],
+      { min: 0, max: 22, autoMax: true, fmt: (v) => v.toFixed(0) + ' Hz' });
+    drawChart('trTemp', [{ data: trend.temp, color: '--warn' }],
+      { min: 30, max: 60, autoMax: true, autoMin: true, fmt: (v) => v.toFixed(0) + ' °C' });
+    const sp = last(trend.speed), sc = last(trend.scan), od = last(trend.odom), tp = last(trend.temp);
+    setText($('tvSpeed'), sp != null ? sp.toFixed(2) + ' m/s' : '—');
+    setText($('tvRates'), '下控板 ' + (od != null ? od.toFixed(0) : '—') + ' Hz · 光達 ' + (sc != null ? sc.toFixed(1) : '—') + ' Hz');
+    setText($('tvTemp'), tp != null ? tp.toFixed(1) + ' °C' : '—');
+  }
+  setInterval(() => { sampleTrend(); drawTrends(); }, 1000);
+  window.addEventListener('agv:tab', (e) => { if (e.detail === 'dash') setTimeout(drawTrends, 50); });
+  window.addEventListener('resize', () => setTimeout(drawTrends, 50));
+
+  // ------------------------------------------------------------------ system info + restart
+  function fmtTime(t) {
+    const d = new Date(t * 1000);
+    const p = (n) => String(n).padStart(2, '0');
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  window.addEventListener('agv:config', (e) => {
+    const v = (e.detail && e.detail.version) || {};
+    setText($('sysCommit'), v.commit || '—');
+    setText($('sysRos'), v.ros ? 'ROS 2 ' + v.ros + (v.python ? ' · Python ' + v.python : '') : '—');
+    setText($('sysStarted'), isNum(v.started) ? fmtTime(v.started) : '—');
+  });
+  $('sysRestart').addEventListener('click', async () => {
+    if (!window.confirm('重新啟動網頁服務？正在執行的模式會先停止，車子會停下。')) return;
+    const r = await post('api/system/restart');
+    toast(r.ok ? r.message : '失敗：' + r.message, r.ok ? 'ok' : 'error');
+  });
+
   // ------------------------------------------------------------------ state stream
   let pending = null;
   window.addEventListener('agv:state', (e) => {
     pending = e.detail;
+    latest = e.detail;
     renderAlerts(pending.alerts);            // cheap; keeps chip / banner immediate
   });
   // the heavier dashboard redraw at most 2x per second
@@ -373,6 +486,8 @@
     renderVehicle(st);
     renderHw(st);
     renderSys(st);
+    renderLink(st);
+    setText($('sysUptime'), isNum((st.sys || {}).uptime_s) ? fmtDur(st.sys.uptime_s) : '—');
   }, 500);
   window.addEventListener('agv:tab', () => { alertKey = ''; });
 })();

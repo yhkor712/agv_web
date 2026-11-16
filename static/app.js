@@ -46,6 +46,7 @@
     waypoints: [],        // being edited
     sentWaypoints: [],    // last executed list (for display while running)
     pendingGoal: null,    // {x,y,yaw,at} shown until the backend reports it
+    places: [],           // saved places of the selected map (places.js)
     tool: 'pan',
     follow: false,
     viewMode: 'auto',     // auto | map | lidar
@@ -645,10 +646,41 @@
       btn.textContent = sel ? '使用中' : (MAPS.selecting === m.name ? '設定中…' : '設為導航地圖');
       btn.disabled = sel || MAPS.selecting !== null;
       btn.addEventListener('click', () => selectMap(m.name));
+      // download / rename / delete (the original map can only be downloaded)
+      const acts = document.createElement('div');
+      acts.className = 'map-acts';
+      const act = (label, title, fn, cls) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn small ' + (cls || '');
+        b.textContent = label;
+        b.title = title;
+        b.addEventListener('click', fn);
+        acts.appendChild(b);
+      };
+      act('下載', '下載地圖（zip）', () => { window.location.href = 'api/map/download/' + encodeURIComponent(m.name); });
+      if (!m.builtin) {
+        act('改名', '修改地圖名稱', async () => {
+          const nn = window.prompt('新的地圖名稱（英文字母、數字、- 和 _）', m.name);
+          if (!nn || nn === m.name) return;
+          const r = await api('api/map/rename', { name: m.name, new_name: nn.trim() }, { okMsg: '已改名為「' + nn.trim() + '」' });
+          if (r.ok) loadMaps();
+        });
+        act('刪除', '刪除這張地圖', async () => {
+          if (!window.confirm('確定要刪除地圖「' + m.name + '」？（連同它的常用地點）')) return;
+          const r = await api('api/map/delete', { name: m.name }, { okMsg: '地圖「' + m.name + '」已刪除' });
+          if (r.ok) loadMaps();
+        }, 'danger');
+      }
+      const side = document.createElement('div');
+      side.className = 'map-side';
+      side.appendChild(btn);
+      side.appendChild(acts);
       row.appendChild(info);
-      row.appendChild(btn);
+      row.appendChild(side);
       box.appendChild(row);
     });
+    window.dispatchEvent(new CustomEvent('agv:maps', { detail: { selected: MAPS.selected } }));
   }
 
   async function selectMap(name) {
@@ -828,6 +860,7 @@
       grid: g('--cv-grid'), axis: g('--cv-axis'), laser: g('--cv-laser'), plan: g('--cv-plan'),
       robot: g('--cv-robot'), robotFill: g('--cv-robot-fill'), goal: g('--cv-goal'), wp: g('--cv-wp'),
       preview: g('--cv-preview'), text: g('--cv-text'), ring: g('--cv-ring'),
+      place: g('--cv-place') || '#0ea5e9',
       font: getComputedStyle(document.body).fontFamily || 'sans-serif',
     };
     C.freeRGB = parseColor(C.free);
@@ -1047,6 +1080,35 @@
     ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(o[0], o[1] - L); ctx.stroke();
   }
 
+  // saved places (places.js -> window.AGVMAP.setPlaces): pin + heading + name
+  function drawPlaces(v) {
+    if (!S.places || !S.places.length) return;
+    ctx.save();
+    ctx.font = '600 12px ' + C.font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    S.places.forEach((p) => {
+      if (!isNum(p.x) || !isNum(p.y)) return;
+      const [sx, sy] = w2s(v, p.x, p.y);
+      if (sx < -50 || sy < -50 || sx > W + 50 || sy > H + 50) return;
+      if (isNum(p.yaw)) drawArrow(sx, sy, p.yaw, 18, C.place, 2);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+      ctx.fillStyle = C.place;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = C.bg;
+      ctx.stroke();
+      const tw = ctx.measureText(p.name).width;
+      ctx.fillStyle = C.bg;
+      ctx.globalAlpha = 0.8;
+      ctx.fillRect(sx - tw / 2 - 4, sy - 26, tw + 8, 17);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = C.place;
+      ctx.fillText(p.name, sx, sy - 10);
+    });
+    ctx.restore();
+  }
   function renderMap(v) {
     const m = S.map;
     if (m && m.canvas) {
@@ -1087,6 +1149,7 @@
     }
     // waypoints being edited
     if (S.waypoints.length) drawWaypointList(v, S.waypoints, -1, 1);
+    drawPlaces(v);
 
     // goal marker
     let goal = null;
@@ -2157,6 +2220,9 @@
 
   $('estop').addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') estop(); });
   $('estop').addEventListener('click', estop);   // keyboard activation (Enter)
+
+  // for places.js
+  window.AGVMAP = { setPlaces: (list) => { S.places = Array.isArray(list) ? list : []; markDirty(); } };
 
   // ------------------------------------------------------------------ boot
   loadColors();

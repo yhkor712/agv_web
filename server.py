@@ -5,6 +5,7 @@ Run via run.sh (sources /opt/ros/humble), or `python3 server.py` from an already
 Env: AGV_DOMAIN_ID (default 1), AGV_WEB_PORT (default 8080), AGV_WEB_HOST (default 0.0.0.0).
 """
 import collections
+import io
 import json
 import logging
 import math
@@ -13,8 +14,10 @@ import queue
 import signal
 import socket
 import sys
+import re
 import threading
 import time
+import zipfile
 
 # ROS_DOMAIN_ID must be set before rclpy is initialised (and is inherited by spawned processes).
 try:
@@ -125,6 +128,51 @@ class Hub(object):
 
 
 hub = Hub()
+SERVER_STARTED = time.time()
+
+# agv_base reports '<n> frames / 10 s, <m> bytes dropped' every 10 s: keep the numbers for the
+# dashboard (base-board link quality) instead of filling the web log with them.
+_BASE_STATS_RE = re.compile(r'\[agv_base\] (\d+) frames / 10 s, (\d+) bytes dropped')
+base_link = {'frames_10s': None, 'dropped_10s': None, 't': None}
+_hub_log = hub.log
+
+
+def _log_tap(level, source, text):
+    m = _BASE_STATS_RE.search(text or '')
+    if m:
+        base_link.update(frames_10s=int(m.group(1)), dropped_10s=int(m.group(2)), t=time.time())
+        return
+    _hub_log(level, source, text)
+
+
+hub.log = _log_tap
+
+
+def _git_version():
+    """Short commit hash of the project (read from .git, git itself is not in the image)."""
+    try:
+        gd = os.path.join(BASE_DIR, '.git')
+        with open(os.path.join(gd, 'HEAD')) as f:
+            head = f.read().strip()
+        if not head.startswith('ref:'):
+            return head[:7]
+        ref = head[4:].strip()
+        rp = os.path.join(gd, ref)
+        if os.path.exists(rp):
+            with open(rp) as f:
+                return f.read().strip()[:7]
+        with open(os.path.join(gd, 'packed-refs')) as f:
+            for line in f:
+                if line.strip().endswith(' ' + ref):
+                    return line.split()[0][:7]
+    except Exception:
+        pass
+    return None
+
+
+VERSION = {'commit': _git_version(), 'ros': os.environ.get('ROS_DISTRO', ''),
+           'python': sys.version.split()[0]}
+
 pm = ProcessManager(hub.log, DOMAIN_ID, state_file=os.path.join(BASE_DIR, '.agv_procs.json'))
 bridge = RosBridge(hub.log, DOMAIN_ID)
 hw = HwMonitor(hub.log)
@@ -220,6 +268,7 @@ def config_payload():
         'settings_schema': settings.schema(),
         'settings_groups': settings.groups(),
         'gears': settings.gears(),
+        'version': dict(VERSION, started=round(SERVER_STARTED)),
         'steer': steer_geometry(),
         'profiles': pm.profile_names(),
         'profile_info': pm.profile_info(),
@@ -244,6 +293,9 @@ def state_payload():
     out['hw'] = hw.status()
     out['sys'] = sysmon.snapshot()
     out['clients'] = hub.client_count()
+    bl = dict(base_link)
+    bl['age'] = round(time.time() - bl['t'], 1) if bl['t'] else None
+    out['base_link'] = bl
     return out
 
 
@@ -560,6 +612,122 @@ def api_settings_set():
     hub.log('info', 'server', u'設定已更新：%s' % ', '.join('%s=%s' % kv for kv in sorted(d['settings'].items())))
     hub.broadcast('config', config_payload())     # every open panel picks up the new limits
     return ok(u'設定已儲存', settings=values)
+
+
+@app.route('/api/map/rename', methods=['POST'])
+def api_map_rename():
+    d = _body()
+    if pm.is_running('nav') and d.get('name') == maps.selected():
+        return fail(u'導航模式正在使用這張地圖，請先停止導航模式', 409)
+    try:
+        new = maps.rename(d.get('name'), d.get('new_name'))
+    except maps.MapError as e:
+        return fail(e.message, e.status, **e.extra)
+    hub.log('info', 'server', u'地圖改名：%s → %s' % (d.get('name'), new))
+    return ok(u'已改名為「%s」' % new, name=new)
+
+
+@app.route('/api/map/delete', methods=['POST'])
+def api_map_delete():
+    d = _body()
+    if pm.is_running('nav') and d.get('name') == maps.selected():
+        return fail(u'導航模式正在使用這張地圖，請先停止導航模式', 409)
+    try:
+        maps.delete(d.get('name'))
+    except maps.MapError as e:
+        return fail(e.message, e.status, **e.extra)
+    hub.log('info', 'server', u'地圖已刪除：%s' % d.get('name'))
+    return ok(u'地圖「%s」已刪除' % d.get('name'), selected=maps.selected())
+
+
+@app.route('/api/map/download/<name>', methods=['GET'])
+def api_map_download(name):
+    try:
+        files = maps.download_files(name)
+    except maps.MapError as e:
+        return fail(e.message, e.status)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        for arc, path in files:
+            z.write(path, arc)
+    resp = Response(buf.getvalue(), mimetype='application/zip')
+    resp.headers['Content-Disposition'] = 'attachment; filename="map_%s.zip"' % name
+    return resp
+
+
+@app.route('/api/places', methods=['GET'])
+def api_places():
+    return ok('', map=maps.selected(), places=maps.list_places())
+
+
+@app.route('/api/places', methods=['POST'])
+def api_places_add():
+    d = _body()
+    if 'x' in d:
+        x, y, yaw = _xyyaw(d)
+    else:   # the robot's current pose on the map
+        pose = bridge.state().get('pose')
+        if not pose or pose.get('frame') != 'map':
+            return fail(u'目前沒有地圖上的位置（請先啟動導航模式並設定初始位置）', 409)
+        x, y, yaw = pose['x'], pose['y'], pose['yaw']
+    try:
+        p = maps.add_place(d.get('name'), x, y, yaw)
+    except maps.MapError as e:
+        return fail(e.message, e.status)
+    hub.log('info', 'server', u'新增地點「%s」(%.2f, %.2f)' % (p['name'], p['x'], p['y']))
+    return ok(u'已儲存地點「%s」' % p['name'], place=p, places=maps.list_places())
+
+
+@app.route('/api/places/delete', methods=['POST'])
+def api_places_delete():
+    try:
+        maps.delete_place(_body().get('id'))
+    except maps.MapError as e:
+        return fail(e.message, e.status)
+    return ok(u'地點已刪除', places=maps.list_places())
+
+
+@app.route('/api/places/go', methods=['POST'])
+def api_places_go():
+    epoch = bridge.estop_epoch()
+    try:
+        p = maps.get_place(_body().get('id'))
+    except maps.MapError as e:
+        return fail(e.message, e.status)
+    msg = bridge.send_goal(p['x'], p['y'], p['yaw'], epoch=epoch)
+    return ok(u'前往「%s」：%s' % (p['name'], msg))
+
+
+@app.route('/api/diagnostics', methods=['GET'])
+def api_diagnostics():
+    """Plain-text report to download (state snapshot + settings + recent log)."""
+    st = state_payload()
+    lines = [u'AGV 診斷報告  %s' % time.strftime('%Y-%m-%d %H:%M:%S'),
+             u'版本: %s' % json.dumps(VERSION, ensure_ascii=False),
+             u'網頁服務啟動: %s' % time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(SERVER_STARTED)), '']
+    for k in ('drive', 'alerts', 'procs', 'rates', 'hw', 'base_link', 'sys', 'stats', 'nav', 'manual'):
+        lines.append(u'== %s' % k)
+        lines.append(json.dumps(st.get(k), ensure_ascii=False, indent=1))
+    lines += [u'== settings', json.dumps(settings.all(), ensure_ascii=False, indent=1), u'== log']
+    for e in hub.recent_logs(LOG_RING):
+        lines.append(u'%s [%s] [%s] %s' % (time.strftime('%H:%M:%S', time.localtime(e.get('t', 0))),
+                                           e.get('level'), e.get('source'), e.get('text')))
+    resp = Response(u'\n'.join(lines) + u'\n', mimetype='text/plain')
+    resp.headers['Content-Disposition'] = 'attachment; filename="agv_diag_%s.txt"' % time.strftime('%Y%m%d_%H%M%S')
+    return resp
+
+
+@app.route('/api/system/restart', methods=['POST'])
+def api_system_restart():
+    """Restart the web service: the container exits and Docker starts it again
+    (restart: unless-stopped); running modes are stopped cleanly first (SIGTERM handler)."""
+    hub.log('warn', 'server', u'依網頁要求重新啟動網頁服務')
+
+    def _later():
+        time.sleep(0.8)
+        os.kill(os.getpid(), signal.SIGTERM)
+    threading.Thread(target=_later, daemon=True).start()
+    return ok(u'網頁服務重新啟動中，約 20 秒後自動重新連線')
 
 
 @app.route('/api/hw/rescan', methods=['POST'])

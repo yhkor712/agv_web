@@ -9,3 +9,4 @@ maps/selected.json
 *.tmp
 .agv_stats.json
 config/agv_config.yaml
+maps/*.places.json

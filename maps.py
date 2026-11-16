@@ -177,3 +177,150 @@ def nav_params_file(cfg=None):
         yaml.safe_dump(params, f, default_flow_style=False, sort_keys=False)
     os.replace(tmp, NAV_PARAMS_OUT)
     return NAV_PARAMS_OUT
+
+
+# ============================================================================ manage maps
+def _files(name):
+    """yaml path and image path of a map (image may be missing)."""
+    path = _path_for(name)
+    img = None
+    try:
+        with open(path) as f:
+            meta = yaml.safe_load(f) or {}
+        img = meta.get('image') or None
+        if img and not os.path.isabs(img):
+            img = os.path.join(os.path.dirname(path), img)
+    except Exception:
+        pass
+    return path, img
+
+
+def _check_user_map(name):
+    if not isinstance(name, str) or not (name in BUILTIN or NAME_RE.match(name)):
+        raise MapError(400, u'地圖名稱不正確')
+    if name in BUILTIN:
+        raise MapError(409, u'「%s」是原始地圖，不能改名或刪除' % name, readonly=True)
+    if not os.path.exists(_path_for(name)):
+        raise MapError(404, u'找不到地圖「%s」' % name)
+
+
+def rename(name, new_name):
+    _check_user_map(name)
+    if not isinstance(new_name, str) or not NAME_RE.match(new_name):
+        raise MapError(400, u'新名稱只能用英文字母、數字、- 和 _（1–40 字）')
+    if new_name in BUILTIN or os.path.exists(_path_for(new_name)):
+        raise MapError(409, u'地圖「%s」已存在' % new_name)
+    path, img = _files(name)
+    new_path = _path_for(new_name)
+    with open(path) as f:
+        meta = yaml.safe_load(f) or {}
+    if img and os.path.exists(img):
+        new_img = os.path.join(MAPS_DIR, new_name + os.path.splitext(img)[1])
+        os.rename(img, new_img)
+        meta['image'] = os.path.basename(new_img)
+    with open(new_path, 'w') as f:
+        yaml.safe_dump(meta, f, default_flow_style=None, sort_keys=False)
+    os.remove(path)
+    if os.path.exists(_places_path(name)):
+        os.rename(_places_path(name), _places_path(new_name))
+    try:
+        with open(SELECTED_FILE) as f:
+            sel = json.load(f).get('selected')
+    except Exception:
+        sel = None
+    if sel == name:
+        select(new_name)
+    return new_name
+
+
+def delete(name):
+    _check_user_map(name)
+    path, img = _files(name)
+    for p in (path, img, _places_path(name)):
+        if p and os.path.exists(p):
+            os.remove(p)
+    try:
+        with open(SELECTED_FILE) as f:
+            sel = json.load(f).get('selected')
+    except Exception:
+        sel = None
+    if sel == name:
+        os.remove(SELECTED_FILE)        # back to the default map
+
+
+def download_files(name):
+    """[(arcname, path)] for a zip download."""
+    if not isinstance(name, str) or not (name in BUILTIN or NAME_RE.match(name)):
+        raise MapError(400, u'地圖名稱不正確')
+    path, img = _files(name)
+    if not os.path.exists(path):
+        raise MapError(404, u'找不到地圖「%s」' % name)
+    out = [(os.path.basename(path), path)]
+    if img and os.path.exists(img):
+        out.append((os.path.basename(img), img))
+    if os.path.exists(_places_path(name)):
+        out.append((os.path.basename(_places_path(name)), _places_path(name)))
+    return out
+
+
+# ============================================================================ saved places
+# Per map: maps/<map>.places.json = [{"id", "name", "x", "y", "yaw"}] in the map frame.
+PLACE_NAME_MAX = 30
+MAX_PLACES = 100
+_places_lock = threading.Lock()
+
+
+def _places_path(name):
+    return os.path.join(MAPS_DIR, name + '.places.json')
+
+
+def list_places(map_name=None):
+    map_name = map_name or selected()
+    try:
+        with open(_places_path(map_name)) as f:
+            data = json.load(f)
+        return [p for p in data if isinstance(p, dict) and 'id' in p]
+    except Exception:
+        return []
+
+
+def _write_places(map_name, places):
+    tmp = _places_path(map_name) + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(places, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, _places_path(map_name))
+
+
+def add_place(name, x, y, yaw):
+    name = (name or '').strip() if isinstance(name, str) else ''
+    if not name or len(name) > PLACE_NAME_MAX:
+        raise MapError(400, u'地點名稱需為 1–%d 字' % PLACE_NAME_MAX)
+    with _places_lock:
+        m = selected()
+        places = list_places(m)
+        if len(places) >= MAX_PLACES:
+            raise MapError(409, u'地點太多（最多 %d 個）' % MAX_PLACES)
+        if any(p.get('name') == name for p in places):
+            raise MapError(409, u'地點「%s」已存在' % name)
+        p = {'id': '%x' % int(time.time() * 1000), 'name': name,
+             'x': round(float(x), 3), 'y': round(float(y), 3), 'yaw': round(float(yaw), 3)}
+        places.append(p)
+        _write_places(m, places)
+    return p
+
+
+def delete_place(pid):
+    with _places_lock:
+        m = selected()
+        places = list_places(m)
+        keep = [p for p in places if p.get('id') != pid]
+        if len(keep) == len(places):
+            raise MapError(404, u'找不到這個地點')
+        _write_places(m, keep)
+
+
+def get_place(pid):
+    for p in list_places():
+        if p.get('id') == pid:
+            return p
+    raise MapError(404, u'找不到這個地點')

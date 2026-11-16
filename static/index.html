@@ -174,7 +174,15 @@
             <div class="hw-row" id="hwBase"><span class="dot"></span><b>下控板</b><span class="hw-dev">—</span><span class="hw-rate">—</span></div>
             <div class="hw-row" id="hwLidar"><span class="dot"></span><b>光達</b><span class="hw-dev">—</span><span class="hw-rate">—</span></div>
           </div>
+          <div id="baseLink" class="hw-link">下控板通訊：—</div>
           <div id="hwDevices" class="hw-devices"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>趨勢</h3><span class="card-sub">最近 5 分鐘</span></div>
+          <div class="trend"><div class="trend-head"><b>速度</b><span id="tvSpeed">—</span></div><canvas id="trSpeed"></canvas></div>
+          <div class="trend"><div class="trend-head"><b>感測器頻率</b><span id="tvRates">—</span></div><canvas id="trRates"></canvas></div>
+          <div class="trend"><div class="trend-head"><b>CPU 溫度</b><span id="tvTemp">—</span></div><canvas id="trTemp"></canvas></div>
         </div>
 
         <div class="card">
@@ -223,6 +231,17 @@
 
       <section id="tabMaps" class="tab-panel" role="tabpanel" data-tab="maps" hidden>
         <div class="panel-head">
+          <h2>常用地點</h2>
+          <span id="placesMap" class="card-sub"></span>
+        </div>
+        <form id="placeForm" class="map-save" novalidate autocomplete="off">
+          <input type="text" id="placeName" maxlength="30" placeholder="地點名稱，如 A 點、充電區" aria-label="地點名稱" enterkeyhint="done">
+          <button type="submit" id="placeSave" class="btn primary">存目前位置</button>
+        </form>
+        <p class="hint">需在導航模式中、已設定初始位置；按「前往」會用導航開過去。</p>
+        <div id="placeList" class="place-list"></div>
+
+        <div class="panel-head">
           <h2>儲存目前地圖</h2>
           <button type="button" id="mapsRefresh" class="btn small">重新整理</button>
         </div>
@@ -259,6 +278,19 @@
         <div id="autostartChoice" class="ctl-choice four" role="radiogroup" aria-label="開機自動啟動"></div>
         <p class="hint">樹莓派開機（或網頁服務重新啟動）後自動進入的模式，不必每次到「模式」分頁啟動。</p>
 
+        <h2>系統</h2>
+        <dl class="kv">
+          <dt>程式版本</dt><dd id="sysCommit">—</dd>
+          <dt>ROS</dt><dd id="sysRos">—</dd>
+          <dt>網頁服務啟動</dt><dd id="sysStarted">—</dd>
+          <dt>樹莓派開機</dt><dd id="sysUptime">—</dd>
+        </dl>
+        <div class="presets">
+          <a class="btn small" href="api/diagnostics" download>下載診斷報告</a>
+          <button type="button" id="sysRestart" class="btn small danger">重新啟動網頁服務</button>
+        </div>
+        <p class="hint">重新啟動會先停止正在執行的模式，約 20 秒後自動重新連線（之後依「開機自動啟動」進入模式）。</p>
+
         <p class="hint desk-only">鍵盤：W/S 或 ↑/↓ 前後、A/D 或 ←/→ 轉向、空白鍵＝緊急停止。放開即停止；緊急停止後須放開所有按鍵與搖桿才能再操作。</p>
       </section>
 
@@ -273,6 +305,7 @@
             <option value="ros">ros</option>
           </select>
           <label class="chk"><input type="checkbox" id="logAuto" checked> 自動捲動</label>
+          <a id="diagDownload" class="btn small" href="api/diagnostics" download>下載診斷報告</a>
           <button type="button" id="logClear" class="btn small">清除</button>
         </div>
         <div id="log" class="log" data-filter="all" role="log" aria-live="off"></div>
@@ -286,5 +319,6 @@
 <script src="app.js"></script>
 <script src="ui.js"></script>
 <script src="dashboard.js"></script>
+<script src="places.js"></script>
 </body>
 </html>
