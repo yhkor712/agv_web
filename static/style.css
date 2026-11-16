@@ -54,7 +54,7 @@
   --str-in: 28px;        /* steering moved in from the right edge */
   --ctrls-w: 306px;      /* 6 view buttons in a row */
   --thr-h: min(230px, calc(100dvh - var(--bar-h) - 136px));
-  --str-w: 260px;
+  --str-w: 190px;        /* shorter steering travel = full lock with less thumb movement */
   --drawer-w: 380px;
 }
 
@@ -370,6 +370,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 /* ---- two-thumb controls: throttle (left, vertical) + steering (right, horizontal) */
 .steer-dock {
   position: absolute; z-index: 6;
+  pointer-events: none;            /* only the slider (portrait) or the zone under it (landscape) takes touches */
   right: calc(var(--gap) + var(--sr) + var(--str-in));
   bottom: calc(var(--gap) + var(--sb) + var(--lift));
 }
@@ -703,7 +704,7 @@ body.drawer-open .drawer { transform: none; visibility: visible; }
 
 /* Short screens (phone landscape): tighter bar, smaller joystick. */
 @media (max-height: 430px) {
-  :root { --bar-h: 44px; --gap: 8px; --joy: 128px; --str-w: 240px; }
+  :root { --bar-h: 44px; --gap: 8px; --joy: 128px; --str-w: 180px; }
   .pill, .conn { height: 28px; }
   .bar-btn { height: 34px; }
   .estop { height: 36px; font-size: 16px; min-width: 100px; }

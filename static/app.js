@@ -1640,7 +1640,7 @@
     const x = deadzone(a, 0.06);
     return x === 0 ? 0 : Math.sign(x) * (THROTTLE_MIN + (1 - THROTTLE_MIN) * Math.pow(Math.abs(x), 1.25));
   };
-  const steerCurve = (a) => expo(deadzone(a, 0.04), 1.3);
+  const steerCurve = (a) => expo(deadzone(a, 0.04), 1.0);   // linear: as much angle as you drag
   // Target from the held inputs: { v: speed m/s, s: steering -1 (right) .. 1 (left) }.
   function cmdNow() {
     if (drive.latched) return { v: 0, s: 0 };
