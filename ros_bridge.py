@@ -35,8 +35,8 @@ except Exception as _e:  # noqa
     _IMPORT_ERROR = _e
 
 # ----------------------------------------------------------------------------- constants
-MANUAL_V_MAX = 0.5          # m/s, full throttle (0.15 -> 0.3 -> 0.5 on 2026-11-16, user: too slow)
-MANUAL_W_MAX = 1.5          # rad/s; full steering at 0.5 m/s needs ~1.08 (see app.js steerToW)
+MANUAL_V_MAX = 0.5          # m/s default; the live limit is RosBridge.manual_v_max (settings)
+MANUAL_W_MAX = 3.0          # rad/s; only a sanity cap: the steering angle is clamped by agv_base
 MANUAL_TIMEOUT = 0.3        # deadman: last request must be younger than this
 MANUAL_RATE_HZ = 10.0
 MANUAL_MAX_CLIENTS = 64     # remembered client_id -> last applied seq entries
@@ -127,6 +127,10 @@ class RosBridge(object):
         self._scan_cache = (None, None)  # (seq, payload)
         self._scan_rate = _Rate()
         self._odom = None        # (mono_time, x, y, yaw, v, w)
+        self.manual_v_max = MANUAL_V_MAX   # live manual speed limit (settings, see server.py)
+        # last /cmd_vel seen from anyone + trip counters from /odom (guarded by _lock)
+        self._motion = {'cmd_t': None, 'cmd_v': 0.0, 'cmd_w': 0.0, 'cmd_nonzero_t': None,
+                        'trip_m': 0.0, 'moving_s': 0.0}
         self._odom_rate = _Rate()
         self._amcl = None        # (x, y, yaw)
         self._map_payload = None
@@ -252,6 +256,8 @@ class RosBridge(object):
         g = self._sensor_group
         node.create_subscription(LaserScan, '/scan', self._on_scan, sensor_qos, callback_group=g)
         node.create_subscription(Odometry, '/odom', self._on_odom, sensor_qos, callback_group=g)
+        # every /cmd_vel (manual, Nav2, anyone): for the base-board sanity checks (safety.py)
+        node.create_subscription(Twist, '/cmd_vel', self._on_cmd_seen, 10, callback_group=g)
         node.create_subscription(OccupancyGrid, '/map', self._on_map, latched_qos, callback_group=g)
         node.create_subscription(Path, '/plan', self._on_plan, plan_qos, callback_group=g)
         node.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._on_amcl,
@@ -343,9 +349,42 @@ class RosBridge(object):
         self._odom_rate.tick()
         p = msg.pose.pose
         t = msg.twist.twist
+        now = time.monotonic()
         with self._lock:
-            self._odom = (time.monotonic(), p.position.x, p.position.y, yaw_from_quat(p.orientation),
+            prev = self._odom
+            self._odom = (now, p.position.x, p.position.y, yaw_from_quat(p.orientation),
                           t.linear.x, t.angular.z)
+            if prev is not None:
+                dt = now - prev[0]
+                if 0 < dt < 0.5:
+                    v = abs(t.linear.x)
+                    self._motion['trip_m'] += v * dt
+                    if v > 0.02:
+                        self._motion['moving_s'] += dt
+
+    def _on_cmd_seen(self, msg):
+        v, w = msg.linear.x, msg.angular.z
+        now = time.monotonic()
+        with self._lock:
+            m = self._motion
+            m['cmd_t'], m['cmd_v'], m['cmd_w'] = now, v, w
+            if abs(v) > 1e-3 or abs(w) > 1e-3:
+                m['cmd_nonzero_t'] = now
+
+    def motion(self):
+        """Latest command / odometry samples and trip counters (for safety.py and the dashboard).
+        Ages are seconds since the last message (None = never)."""
+        now = time.monotonic()
+        with self._lock:
+            m = dict(self._motion)
+            odom = self._odom
+        age = lambda t: None if t is None else round(now - t, 3)
+        return {
+            'cmd_v': m['cmd_v'], 'cmd_w': m['cmd_w'], 'cmd_age': age(m['cmd_t']),
+            'cmd_nonzero_age': age(m['cmd_nonzero_t']),
+            'odom_v': odom[4] if odom else None, 'odom_age': age(odom[0]) if odom else None,
+            'trip_m': m['trip_m'], 'moving_s': m['moving_s'],
+        }
 
     def _on_amcl(self, msg):
         p = msg.pose.pose
@@ -881,7 +920,8 @@ class RosBridge(object):
         Epoch check, seq check, state update and the publish are one step under _drive_lock, so a
         late / out-of-order request can never be published after a newer one or after an E-STOP."""
         self._require_ros()
-        v = max(-MANUAL_V_MAX, min(MANUAL_V_MAX, float(v)))
+        vmax = self.manual_v_max
+        v = max(-vmax, min(vmax, float(v)))
         w = max(-MANUAL_W_MAX, min(MANUAL_W_MAX, float(w)))
         nonzero = abs(v) > 1e-4 or abs(w) > 1e-4
         takeover = False

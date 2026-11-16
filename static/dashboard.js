@@ -1,0 +1,236 @@
+/* Dashboard, alerts and settings for the AGV panel.
+   Fed by the 'agv:state' / 'agv:config' events app.js dispatches for every SSE message; talks
+   to the server only for the settings and the hardware rescan. Never sends drive commands. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const isNum = (v) => typeof v === 'number' && isFinite(v);
+  function setText(el, t) { if (el && el.textContent !== t) el.textContent = t; }
+  function setMeter(id, frac, level) {
+    const el = $(id);
+    if (!el) return;
+    el.style.width = (isNum(frac) ? Math.max(0, Math.min(1, frac)) * 100 : 0).toFixed(1) + '%';
+    el.dataset.level = level || '';
+  }
+  function fmtDist(m) {
+    if (!isNum(m)) return '—';
+    return m >= 1000 ? (m / 1000).toFixed(2) + ' km' : m.toFixed(m < 10 ? 2 : 1) + ' m';
+  }
+  function fmtDur(s) {
+    if (!isNum(s)) return '—';
+    s = Math.round(s);
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    if (h) return h + ' 時 ' + m + ' 分';
+    if (m) return m + ' 分 ' + sec + ' 秒';
+    return sec + ' 秒';
+  }
+  const fmtBytes = (b) => (isNum(b) ? (b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(1) + ' GB' : (b / 1024 ** 2).toFixed(0) + ' MB') : '—');
+  function toast(msg, kind) {
+    const box = $('toasts');
+    const el = document.createElement('div');
+    el.className = 'toast ' + (kind || '');
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 3000);
+  }
+  async function post(url, body) {
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+      const d = await r.json().catch(() => ({}));
+      return { ok: r.ok && d.ok !== false, message: d.message || (r.ok ? '' : 'HTTP ' + r.status), data: d };
+    } catch (e) {
+      return { ok: false, message: '連線失敗' };
+    }
+  }
+  const openDash = () => { if (window.AGVUI) window.AGVUI.openDrawer('dash'); };
+
+  // ------------------------------------------------------------------ alerts
+  const LEVEL_ICON = { error: '⛔', warn: '⚠️', info: 'ℹ️' };
+  let alertKey = '';
+  function renderAlerts(alerts) {
+    alerts = Array.isArray(alerts) ? alerts : [];
+    const serious = alerts.filter((a) => a.level === 'error' || a.level === 'warn');
+    const top = alerts.find((a) => a.level === 'error') || null;
+
+    const chip = $('alertChip');
+    chip.hidden = !serious.length;
+    chip.dataset.level = serious.some((a) => a.level === 'error') ? 'error' : 'warn';
+    setText($('alertCount'), String(serious.length));
+
+    const banner = $('alertBanner');
+    banner.hidden = !top;
+    banner.dataset.level = top ? top.level : '';
+    setText(banner, top ? '⛔ ' + top.title + (serious.length > 1 ? '（共 ' + serious.length + ' 項，點此查看）' : '（點此查看）') : '');
+
+    const viewing = window.AGVUI && window.AGVUI.drawerVisible() && window.AGVUI.curTab() === 'dash';
+    const badge = $('dashBadge');
+    badge.hidden = viewing || !serious.length;
+    badge.className = 'tab-badge' + (top ? ' error' : '');
+
+    const key = alerts.map((a) => a.id + a.level + a.title + a.detail).join('|');
+    if (key === alertKey) return;
+    alertKey = key;
+    setText($('alertSummary'), alerts.length ? alerts.length + ' 項' : '');
+    const list = $('alertList');
+    list.textContent = '';
+    if (!alerts.length) {
+      const ok = document.createElement('div');
+      ok.className = 'all-ok';
+      ok.textContent = '✓ 一切正常';
+      list.appendChild(ok);
+      return;
+    }
+    alerts.forEach((a) => {
+      const row = document.createElement('div');
+      row.className = 'alert-item';
+      row.dataset.level = a.level;
+      const t = document.createElement('div');
+      t.className = 'alert-title';
+      t.textContent = (LEVEL_ICON[a.level] || '') + ' ' + a.title;
+      row.appendChild(t);
+      if (a.detail) {
+        const d = document.createElement('div');
+        d.className = 'alert-detail';
+        d.textContent = a.detail;
+        row.appendChild(d);
+      }
+      list.appendChild(row);
+    });
+  }
+  $('alertChip').addEventListener('click', openDash);
+  $('alertBanner').addEventListener('click', openDash);
+
+  // ------------------------------------------------------------------ vehicle
+  function renderVehicle(st) {
+    const dr = st.drive || {};
+    setText($('dashMode'), dr.mode_label ? dr.mode_label + (dr.ready ? ' · 可駕駛' : ' · ' + dr.reason) : '未啟動模式');
+    const vel = st.vel;
+    setText($('dVel'), vel && isNum(vel.v) ? vel.v.toFixed(2) : '—');
+    setText($('dYawRate'), vel && isNum(vel.w) ? vel.w.toFixed(2) : '—');
+    setText($('dSteer'), ($('cmdW') && $('cmdW').textContent) || '—');
+    const p = st.pose || st.odom_pose;
+    setText($('dHeading'), p && isNum(p.yaw) ? Math.round(p.yaw * 180 / Math.PI) + '°' : '—');
+    const s = st.stats || {};
+    setText($('dTrip'), fmtDist(s.trip_m));
+    setText($('dTripTime'), fmtDur(s.trip_moving_s));
+    setText($('dTotal'), fmtDist(s.total_m));
+    setText($('dTotalTime'), fmtDur(s.total_moving_s));
+  }
+
+  // ------------------------------------------------------------------ hardware
+  const ROLE_LABEL = { lidar: '光達', base: '下控板' };
+  let devKey = '';
+  function hwRow(id, role, hz, alerts) {
+    const row = $(id);
+    const r = (role || {});
+    const bad = alerts.find((a) => a.id.indexOf(id === 'hwBase' ? 'base' : 'lidar') === 0);
+    row.dataset.level = bad ? bad.level : (r.dev ? 'ok' : '');
+    setText(row.querySelector('.hw-dev'), r.dev || '未連接');
+    setText(row.querySelector('.hw-rate'), r.dev ? (isNum(hz) ? hz.toFixed(1) + ' Hz' : '—') : '');
+  }
+  function renderHw(st) {
+    const hw = st.hw || {};
+    const roles = hw.roles || {};
+    const rates = st.rates || {};
+    const alerts = st.alerts || [];
+    hwRow('hwBase', roles.base, rates.odom_hz, alerts);
+    hwRow('hwLidar', roles.lidar, rates.scan_hz, alerts);
+    const devs = hw.devices || [];
+    const key = JSON.stringify(devs.map((d) => [d.path, d.role, d.state, d.detail]));
+    if (key === devKey) return;
+    devKey = key;
+    const box = $('hwDevices');
+    box.textContent = '';
+    if (!devs.length) {
+      box.textContent = '沒有偵測到任何 USB 序列埠裝置';
+      return;
+    }
+    devs.forEach((d) => {
+      const el = document.createElement('div');
+      el.className = 'hw-dev-item';
+      el.dataset.state = d.state || '';
+      const what = d.role ? ROLE_LABEL[d.role] : d.state === 'probing' ? '辨識中…' : '無法辨識';
+      el.textContent = d.path + ' · ' + what + (d.product ? ' · ' + d.product : '') + (d.usb_port ? ' · USB ' + d.usb_port : '') +
+        (d.state === 'unknown' && d.detail ? '（' + d.detail + '）' : '');
+      box.appendChild(el);
+    });
+  }
+  $('hwRescan').addEventListener('click', async () => {
+    const r = await post('api/hw/rescan');
+    toast(r.ok ? '重新辨識中…' : '失敗：' + r.message, r.ok ? 'ok' : 'error');
+  });
+
+  // ------------------------------------------------------------------ system
+  function renderSys(st) {
+    const s = st.sys || {};
+    const t = s.cpu_temp;
+    setText($('dTemp'), isNum(t) ? t.toFixed(1) + ' °C' : '—');
+    setMeter('mTemp', isNum(t) ? (t - 30) / 55 : null, t >= 80 ? 'bad' : t >= 70 ? 'warn' : '');
+    setText($('dCpu'), isNum(s.cpu_pct) ? Math.round(s.cpu_pct) + ' %' : '—');
+    setMeter('mCpu', isNum(s.cpu_pct) ? s.cpu_pct / 100 : null, s.cpu_pct > 90 ? 'warn' : '');
+    const mf = isNum(s.mem_used) && s.mem_total ? s.mem_used / s.mem_total : null;
+    setText($('dMem'), mf != null ? fmtBytes(s.mem_used) + ' / ' + fmtBytes(s.mem_total) : '—');
+    setMeter('mMem', mf, mf > 0.9 ? 'warn' : '');
+    const df = s.disk_total ? 1 - s.disk_free / s.disk_total : null;
+    setText($('dDisk'), fmtBytes(s.disk_free));
+    setMeter('mDisk', df, s.disk_free < 2 * 1024 ** 3 ? 'warn' : '');
+    const w = s.wifi;
+    setText($('dWifi'), w && isNum(w.level_dbm) ? w.level_dbm.toFixed(0) + ' dBm' : '未連線');
+    const wf = w && isNum(w.level_dbm) ? (w.level_dbm + 90) / 60 : null;
+    setMeter('mWifi', wf, wf != null && wf < 0.3 ? 'bad' : wf != null && wf < 0.5 ? 'warn' : '');
+    const pw = s.power || {};
+    const pEl = $('dPower');
+    setText(pEl, pw.undervolt_now ? '電壓不足' : pw.undervolt_since_boot ? '曾電壓不足' : s.power ? '正常' : '—');
+    pEl.className = pw.undervolt_now ? 'bad' : pw.undervolt_since_boot ? 'warnc' : s.power ? 'good' : '';
+    setText($('dUptime'), isNum(s.uptime_s) ? '開機 ' + fmtDur(s.uptime_s) : '—');
+    setText($('dClients'), isNum(st.clients) ? String(st.clients) : '—');
+  }
+
+  // ------------------------------------------------------------------ settings
+  const speedEl = $('setSpeed'), speedVal = $('setSpeedVal'), saveBtn = $('setSave');
+  let serverSpeed = null, editing = false;
+  function renderSpeed() { speedVal.textContent = Number(speedEl.value).toFixed(2) + ' m/s'; }
+  function markEdit() {
+    editing = serverSpeed == null || Math.abs(Number(speedEl.value) - serverSpeed) > 1e-6;
+    saveBtn.disabled = !editing;
+    renderSpeed();
+  }
+  speedEl.addEventListener('input', markEdit);
+  document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => {
+    speedEl.value = b.dataset.speed;
+    markEdit();
+  }));
+  saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    const r = await post('api/settings', { settings: { manual_speed: Number(speedEl.value) } });
+    toast(r.ok ? '已儲存：手動最高速度 ' + Number(speedEl.value).toFixed(2) + ' m/s' : '儲存失敗：' + r.message, r.ok ? 'ok' : 'error');
+    if (r.ok) { serverSpeed = Number(speedEl.value); editing = false; } else saveBtn.disabled = false;
+  });
+  window.addEventListener('agv:config', (e) => {
+    const sets = (e.detail && e.detail.settings) || {};
+    const sc = (e.detail && e.detail.settings_schema) || {};
+    if (sc.manual_speed) { speedEl.min = sc.manual_speed.min; speedEl.max = sc.manual_speed.max; }
+    if (isNum(sets.manual_speed)) {
+      serverSpeed = sets.manual_speed;
+      if (!editing) { speedEl.value = serverSpeed; saveBtn.disabled = true; }
+      renderSpeed();
+    }
+  });
+
+  // ------------------------------------------------------------------ state stream
+  let pending = null;
+  window.addEventListener('agv:state', (e) => {
+    pending = e.detail;
+    renderAlerts(pending.alerts);            // cheap; keeps chip / banner immediate
+  });
+  // the heavier dashboard redraw at most 2x per second
+  setInterval(() => {
+    if (!pending) return;
+    const st = pending;
+    pending = null;
+    renderVehicle(st);
+    renderHw(st);
+    renderSys(st);
+  }, 500);
+  window.addEventListener('agv:tab', () => { alertKey = ''; });
+})();

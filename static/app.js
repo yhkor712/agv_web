@@ -227,6 +227,7 @@
   function setConn(st) {
     S.connState = st;
     renderConn();
+    renderDriveBlock();      // lost connection = no driving
   }
   function renderConn() {
     const el = $('conn');
@@ -254,6 +255,7 @@
 
   function onConfig(d) {
     S.config = d;
+    setTimeout(() => window.dispatchEvent(new CustomEvent('agv:config', { detail: d })), 0);
     adoptEpoch(d.estop_epoch);
     const lim = d.limits || {};
     if (isNum(lim.manual_v) && lim.manual_v > 0) S.limits.manual_v = lim.manual_v;
@@ -286,6 +288,8 @@
       if (S.pendingGoal && nav.goal) S.pendingGoal = null;
       markDirty();
     }
+    renderDriveBlock();
+    window.dispatchEvent(new CustomEvent('agv:state', { detail: d }));
   }
 
   function onScan(d) {
@@ -1672,6 +1676,31 @@
     return r3(out);
   }
   function resetRamp() { drive.rampV = 0; drive.rampAt = 0; }
+  // ---- drive gate: the server (safety.py) says whether driving makes sense right now
+  // (mode running, base board connected and answering, no base-board fault).
+  function driveBlock() {
+    if (S.connState !== 'open') return '未連線到伺服器';
+    const dr = S.state && S.state.drive;
+    if (!dr) return '';                    // older backend without the field: allow
+    return dr.ready ? '' : (dr.reason || '尚未就緒');
+  }
+  let blockToastAt = 0;
+  function refuseDrive() {                 // true = input refused (with a toast saying why)
+    const r = driveBlock();
+    if (!r) return false;
+    if (Date.now() - blockToastAt > 1500) { toast('無法駕駛：' + r); blockToastAt = Date.now(); }
+    return true;
+  }
+  function renderDriveBlock() {
+    const r = driveBlock();
+    document.body.dataset.drive = r ? 'blocked' : 'ready';
+    const el = $('driveBlock');
+    if (el) { setText($('driveBlockText'), r); el.hidden = !r; }
+    if (r && inputHeld() && !drive.latched) {
+      toast('已停止駕駛：' + r, 'error');
+      releaseAll();                        // e.g. the base board vanished while driving
+    }
+  }
   function inputHeld() {
     return drive.joyId !== null || drive.thrId !== null || drive.strId !== null || drive.keys.size > 0;
   }
@@ -1830,6 +1859,7 @@
     if (drive.joyId !== null) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
+    if (refuseDrive()) return;
     try { joyEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     drive.joyId = e.pointerId;           // tracked even when latched, to know when it is released
     joyEl.classList.add('active');
@@ -1923,6 +1953,7 @@
       if (drive[idKey] !== null) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
+      if (refuseDrive()) return;
       holder = e.currentTarget;
       try { holder.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       drive[idKey] = e.pointerId;    // tracked even when latched, to know when it is released
@@ -1985,6 +2016,7 @@
     if (!k) return;
     e.preventDefault();          // also keeps arrows from scrolling / changing a focused <select>
     if (e.repeat) return;        // auto-repeat never (re)starts driving
+    if (!drive.keys.has(k) && !drive.keys.size && refuseDrive()) return;
     if (!drive.keys.has(k)) {
       drive.keys.add(k);         // recorded even when latched, so we know when it is released
       driveUpdate();

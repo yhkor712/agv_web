@@ -27,7 +27,11 @@ from flask import Flask, Response, jsonify, request, send_from_directory  # noqa
 
 from process_manager import ProcessManager  # noqa: E402
 import maps  # noqa: E402
-from ros_bridge import RosBridge, BridgeError, MANUAL_V_MAX, MANUAL_W_MAX  # noqa: E402
+from ros_bridge import RosBridge, BridgeError, MANUAL_W_MAX  # noqa: E402
+from hw_monitor import HwMonitor  # noqa: E402
+from sys_monitor import SysMonitor  # noqa: E402
+from config_store import ConfigStore, ConfigError  # noqa: E402
+from safety import Safety  # noqa: E402
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, 'static')
@@ -124,6 +128,19 @@ class Hub(object):
 hub = Hub()
 pm = ProcessManager(hub.log, DOMAIN_ID, state_file=os.path.join(BASE_DIR, '.agv_procs.json'))
 bridge = RosBridge(hub.log, DOMAIN_ID)
+hw = HwMonitor(hub.log)
+pm.hw = hw
+sysmon = SysMonitor()
+settings = ConfigStore(hub.log)
+safety = Safety(bridge, pm, hw, sysmon, hub.log)
+
+
+def _apply_settings(values):
+    bridge.manual_v_max = values['manual_speed']
+
+
+_apply_settings(settings.all())
+settings.on_change(_apply_settings)
 
 
 def _pre_stop(name):
@@ -197,7 +214,9 @@ def config_payload():
         'message': '',
         'domain_id': DOMAIN_ID,
         'estop_epoch': bridge.estop_epoch(),
-        'limits': {'manual_v': MANUAL_V_MAX, 'manual_w': MANUAL_W_MAX},
+        'limits': {'manual_v': settings.get('manual_speed'), 'manual_w': MANUAL_W_MAX},
+        'settings': settings.all(),
+        'settings_schema': settings.schema(),
         'steer': dict(STEER_GEOMETRY),
         'profiles': pm.profile_names(),
         'profile_info': pm.profile_info(),
@@ -214,6 +233,13 @@ def state_payload():
     out['procs'] = pm.status()
     for k in ('pose', 'odom_pose', 'vel', 'nav', 'rates', 'manual'):
         out[k] = st[k]
+    sf = safety.snapshot()
+    out['drive'] = sf['drive']
+    out['alerts'] = sf['alerts']
+    out['stats'] = sf['stats']
+    out['hw'] = hw.status()
+    out['sys'] = sysmon.snapshot()
+    out['clients'] = hub.client_count()
     return out
 
 
@@ -515,6 +541,29 @@ def api_cancel():
     return ok(bridge.cancel())
 
 
+@app.route('/api/settings', methods=['GET'])
+def api_settings_get():
+    return ok('', settings=settings.all(), schema=settings.schema())
+
+
+@app.route('/api/settings', methods=['POST'])
+def api_settings_set():
+    d = _body()
+    try:
+        values = settings.update(d.get('settings'))
+    except ConfigError as e:
+        raise BadRequest(str(e))
+    hub.log('info', 'server', u'設定已更新：%s' % ', '.join('%s=%s' % kv for kv in sorted(d['settings'].items())))
+    hub.broadcast('config', config_payload())     # every open panel picks up the new limits
+    return ok(u'設定已儲存', settings=values)
+
+
+@app.route('/api/hw/rescan', methods=['POST'])
+def api_hw_rescan():
+    hw.rescan()
+    return ok(u'重新辨識序列埠裝置…')
+
+
 @app.route('/api/cmd_vel', methods=['POST'])
 def api_cmd_vel():
     d = _body()
@@ -584,6 +633,9 @@ def main():
     hub.log('info', 'server', u'AGV web server 啟動中 (port %d, ROS_DOMAIN_ID=%d)' % (PORT, DOMAIN_ID))
     pm.cleanup_orphans()
     bridge.start()
+    hw.start()
+    sysmon.start()
+    safety.start()
     threading.Thread(target=broadcaster, name='broadcaster', daemon=True).start()
     threading.Thread(target=lidar_watchdog, name='lidar-watchdog', daemon=True).start()
     app.run(host=HOST, port=PORT, threaded=True, debug=False, use_reloader=False)

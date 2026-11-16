@@ -209,6 +209,7 @@ class ProcessManager(object):
         #   on_exit(name)          : called once a profile's process group has gone
         self.pre_stop = None
         self.on_exit = None
+        self.hw = None          # hw_monitor.HwMonitor (set by the server): stable device links
         threading.Thread(target=self._worker, name='proc-ops', daemon=True).start()
 
     # ------------------------------------------------------------------ public
@@ -394,9 +395,18 @@ class ProcessManager(object):
                     with self._lock:
                         self._last_error[other] = msg
                     return False, u'無法啟動 %s：%s' % (name, msg)
-        self._chmod_serial()
         external = self._warn_external()
-        ports = self._detect_ports(skip_probe=external)
+        if self.hw is not None:
+            # drivers open the stable links kept up to date by hw_monitor (hot-plug safe;
+            # a missing device just means the driver waits for its link to appear)
+            ports = self.hw.ports()
+            roles = self.hw.status()['roles']
+            self._log('info', 'server', u'序列埠：光達 %s、下控板 %s' % (
+                roles['lidar']['dev'] or u'未連接（接上後會自動連線）',
+                roles['base']['dev'] or u'未連接（接上後會自動連線）'))
+        else:
+            self._chmod_serial()
+            ports = self._detect_ports(skip_probe=external)
         params = ''
         if name == 'nav':
             import maps  # local module; writes Nav2 params pointing at the selected map

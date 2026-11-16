@@ -29,6 +29,9 @@
     <span id="rateScan" class="pill rate" title="光達頻率"><i>光達</i><b>—</b></span>
     <span id="rateOdom" class="pill rate" title="底盤（里程計）頻率"><i>底盤</i><b>—</b></span>
   </div>
+  <button type="button" id="alertChip" class="pill alert-pill" data-level="" hidden title="告警（點選查看）">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2zM12 10v5M12 18v.5"/></svg><b id="alertCount">0</b>
+  </button>
   <div id="navChip" class="pill chip" hidden></div>
   <div class="bar-spacer"></div>
   <button type="button" id="fsBtn" class="bar-btn" title="全螢幕" aria-label="全螢幕" hidden>
@@ -108,6 +111,11 @@
         </div>
       </div>
 
+      <button type="button" id="alertBanner" class="alert-banner" data-level="" hidden></button>
+      <div id="driveBlock" class="drive-block" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg><span id="driveBlockText"></span>
+      </div>
+
       <div id="stopBanner" class="stop-banner" role="status" aria-live="assertive" hidden>
         <span id="stopBannerText"></span>
         <button type="button" id="stopRetry" class="btn small" hidden>再送一次</button>
@@ -122,18 +130,86 @@
   <aside id="drawer" class="drawer" aria-label="控制面板">
     <div class="drawer-head">
       <div class="tabs" role="tablist" aria-label="面板">
-        <button type="button" role="tab" class="tab" data-tab="mode" aria-selected="true" aria-controls="tabMode">模式</button>
+        <button type="button" role="tab" class="tab" data-tab="dash" aria-selected="true" aria-controls="tabDash">儀表板<span id="dashBadge" class="tab-badge" hidden></span></button>
+        <button type="button" role="tab" class="tab" data-tab="mode" aria-selected="false" aria-controls="tabMode">模式</button>
         <button type="button" role="tab" class="tab" data-tab="maps" aria-selected="false" aria-controls="tabMaps">地圖</button>
-        <button type="button" role="tab" class="tab" data-tab="status" aria-selected="false" aria-controls="tabStatus">狀態</button>
+        <button type="button" role="tab" class="tab" data-tab="settings" aria-selected="false" aria-controls="tabSettings">設定</button>
         <button type="button" role="tab" class="tab" data-tab="log" aria-selected="false" aria-controls="tabLog">日誌<span id="logBadge" class="tab-badge" hidden></span></button>
       </div>
+      <button type="button" id="drawerWide" class="bar-btn wide-btn" aria-pressed="false" aria-label="放大面板" title="放大 / 縮小面板">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
+      </button>
       <button type="button" id="drawerClose" class="bar-btn close-btn" aria-label="關閉面板" title="關閉">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
 
     <div class="drawer-body">
-      <section id="tabMode" class="tab-panel" role="tabpanel" data-tab="mode">
+      <section id="tabDash" class="tab-panel dash" role="tabpanel" data-tab="dash">
+        <div class="card" id="cardAlerts">
+          <div class="card-head"><h3>告警</h3><span id="alertSummary" class="card-sub"></span></div>
+          <div id="alertList" class="alert-list"><div class="all-ok">✓ 一切正常</div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>車輛</h3><span id="dashMode" class="card-sub">—</span></div>
+          <div class="tiles">
+            <div class="tile big"><i>實際速度</i><b id="dVel">—</b><small>m/s</small></div>
+            <div class="tile big"><i>前輪角度</i><b id="dSteer">—</b><small id="dSteerSub">指令</small></div>
+            <div class="tile"><i>航向</i><b id="dHeading">—</b></div>
+            <div class="tile"><i>轉向速度</i><b id="dYawRate">—</b><small>rad/s</small></div>
+            <div class="tile"><i>本次里程</i><b id="dTrip">—</b></div>
+            <div class="tile"><i>本次行駛</i><b id="dTripTime">—</b></div>
+            <div class="tile"><i>累計里程</i><b id="dTotal">—</b></div>
+            <div class="tile"><i>累計行駛</i><b id="dTotalTime">—</b></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>硬體</h3><button type="button" id="hwRescan" class="btn small">重新辨識</button></div>
+          <div class="hw-rows">
+            <div class="hw-row" id="hwBase"><span class="dot"></span><b>下控板</b><span class="hw-dev">—</span><span class="hw-rate">—</span></div>
+            <div class="hw-row" id="hwLidar"><span class="dot"></span><b>光達</b><span class="hw-dev">—</span><span class="hw-rate">—</span></div>
+          </div>
+          <div id="hwDevices" class="hw-devices"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>系統</h3><span id="dUptime" class="card-sub">—</span></div>
+          <div class="tiles">
+            <div class="tile"><i>CPU 溫度</i><b id="dTemp">—</b><span class="meter"><span id="mTemp"></span></span></div>
+            <div class="tile"><i>CPU 使用率</i><b id="dCpu">—</b><span class="meter"><span id="mCpu"></span></span></div>
+            <div class="tile"><i>記憶體</i><b id="dMem">—</b><span class="meter"><span id="mMem"></span></span></div>
+            <div class="tile"><i>磁碟剩餘</i><b id="dDisk">—</b><span class="meter"><span id="mDisk"></span></span></div>
+            <div class="tile"><i>Wi-Fi 訊號</i><b id="dWifi">—</b><span class="meter"><span id="mWifi"></span></span></div>
+            <div class="tile"><i>電源</i><b id="dPower">—</b></div>
+            <div class="tile"><i>指令延遲</i><b id="stRtt" title="手機 → 伺服器的來回時間（開車時更新）">—</b></div>
+            <div class="tile"><i>連線裝置</i><b id="dClients">—</b></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>導航與定位</h3></div>
+          <dl class="kv status-kv">
+            <dt>即時連線</dt><dd id="stConn">—</dd>
+            <dt>ROS</dt><dd id="stRos">—</dd>
+            <dt>Nav2</dt><dd id="stNav2">—</dd>
+            <dt>定位</dt><dd id="stLoc">—</dd>
+            <dt>導航狀態</dt><dd id="stNav">—</dd>
+            <dt>剩餘距離</dt><dd id="stDist">—</dd>
+            <dt>預計時間</dt><dd id="stEta">—</dd>
+            <dt>位置</dt><dd id="stPose">—</dd>
+            <dt>里程計</dt><dd id="stOdom">—</dd>
+            <dt>光達頻率</dt><dd id="stScanHz">—</dd>
+            <dt>里程計頻率</dt><dd id="stOdomHz">—</dd>
+            <dt>地圖</dt><dd id="stMap">—</dd>
+            <dt>ROS 網域</dt><dd id="stDomain">—</dd>
+            <dt>急停序號</dt><dd id="stEpoch">—</dd>
+          </dl>
+        </div>
+      </section>
+
+      <section id="tabMode" class="tab-panel" role="tabpanel" data-tab="mode" hidden>
         <div id="procList" class="proc-list"></div>
         <p class="hint">三種模式互斥：啟動其中一個會先停止正在執行的模式。三種模式都會啟動底盤，搖桿都能用。</p>
         <ol class="steps">
@@ -156,31 +232,26 @@
         <div id="mapList" class="map-list" aria-label="地圖清單"></div>
       </section>
 
-      <section id="tabStatus" class="tab-panel" role="tabpanel" data-tab="status" hidden>
+      <section id="tabSettings" class="tab-panel" role="tabpanel" data-tab="settings" hidden>
         <h2>操控方式</h2>
         <div class="ctl-choice" role="radiogroup" aria-label="操控方式">
           <button type="button" class="ctl-opt" data-ctl="dual" aria-pressed="false"><b>雙手</b><span>左手油門、右手方向</span></button>
           <button type="button" class="ctl-opt" data-ctl="joy" aria-pressed="false"><b>單搖桿</b><span>適合滑鼠</span></button>
         </div>
-        <h2>狀態</h2>
-        <dl class="kv status-kv">
-          <dt>即時連線</dt><dd id="stConn">—</dd>
-          <dt>ROS</dt><dd id="stRos">—</dd>
-          <dt>Nav2</dt><dd id="stNav2">—</dd>
-          <dt>定位</dt><dd id="stLoc">—</dd>
-          <dt>導航狀態</dt><dd id="stNav">—</dd>
-          <dt>剩餘距離</dt><dd id="stDist">—</dd>
-          <dt>預計時間</dt><dd id="stEta">—</dd>
-          <dt>位置</dt><dd id="stPose">—</dd>
-          <dt>里程計</dt><dd id="stOdom">—</dd>
-          <dt>光達頻率</dt><dd id="stScanHz">—</dd>
-          <dt>里程計頻率</dt><dd id="stOdomHz">—</dd>
-          <dt>地圖</dt><dd id="stMap">—</dd>
-          <dt>手動上限</dt><dd id="limitsText">—</dd>
-          <dt>指令延遲</dt><dd id="stRtt" title="手機 → 伺服器的來回時間（開車時更新）">—</dd>
-          <dt>ROS 網域</dt><dd id="stDomain">—</dd>
-          <dt>急停序號</dt><dd id="stEpoch">—</dd>
-        </dl>
+
+        <h2>手動最高速度</h2>
+        <div class="setting-row">
+          <input type="range" id="setSpeed" min="0.05" max="1" step="0.05" value="0.5" aria-label="手動最高速度">
+          <output id="setSpeedVal" for="setSpeed">0.50 m/s</output>
+        </div>
+        <div class="presets">
+          <button type="button" class="btn small" data-speed="0.15">慢 0.15</button>
+          <button type="button" class="btn small" data-speed="0.3">中 0.30</button>
+          <button type="button" class="btn small" data-speed="0.5">快 0.50</button>
+          <button type="button" id="setSave" class="btn primary small" disabled>儲存</button>
+        </div>
+        <p class="hint">油門推到底的速度，所有開著的控制台都會一起更新。目前上限：<span id="limitsText">—</span></p>
+
         <p class="hint desk-only">鍵盤：W/S 或 ↑/↓ 前後、A/D 或 ←/→ 轉向、空白鍵＝緊急停止。放開即停止；緊急停止後須放開所有按鍵與搖桿才能再操作。</p>
       </section>
 
@@ -207,5 +278,6 @@
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
 <script src="ui.js"></script>
+<script src="dashboard.js"></script>
 </body>
 </html>

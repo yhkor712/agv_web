@@ -15,6 +15,7 @@ from its 0 mark), 360 bins of 1 deg from -pi, frame 'laser', range 0.15..12 m, i
 Usage: rplidar_py.py <port> [frame_id]      (needs pyserial + rclpy)
 """
 import math
+import os
 import sys
 import time
 
@@ -107,6 +108,12 @@ def main():
     lidar = Lidar(port)
     inf = float('inf')
     try:
+        # the port is a link kept by the web server's hw_monitor: wait quietly until it exists
+        if not os.path.exists(port):
+            log('waiting for %s (lidar not connected)' % port)
+            while not os.path.exists(port):
+                time.sleep(1.0)
+            time.sleep(0.5)
         lidar.open()
         while rclpy.ok():
             if not lidar.start():

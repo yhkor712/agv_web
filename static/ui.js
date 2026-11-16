@@ -55,14 +55,15 @@
   // ------------------------------------------------------------------ tabs
   const tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
   const panels = Array.prototype.slice.call(document.querySelectorAll('.tab-panel'));
-  let curTab = 'mode';
+  let curTab = 'dash';
   function selectTab(name) {
-    if (!tabs.some((t) => t.dataset.tab === name)) name = 'mode';
+    if (!tabs.some((t) => t.dataset.tab === name)) name = 'dash';
     curTab = name;
     tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
     panels.forEach((p) => { p.hidden = p.dataset.tab !== name; });
     store.set('tab', name);
     if (drawerVisible()) onTabShown(name);
+    window.dispatchEvent(new CustomEvent('agv:tab', { detail: name }));
   }
   function onTabShown(name) {
     if (name === 'log') {
@@ -178,7 +179,21 @@
     b.blur();
   }));
 
+  // ------------------------------------------------------------------ wide drawer (dashboard)
+  const wideBtn = $('drawerWide');
+  function setWide(on) {
+    body.classList.toggle('drawer-wide', on);
+    wideBtn.setAttribute('aria-pressed', String(on));
+    store.set('wide', on ? '1' : '0');
+    window.dispatchEvent(new Event('resize'));
+  }
+  wideBtn.addEventListener('click', () => { setWide(!body.classList.contains('drawer-wide')); wideBtn.blur(); });
+
+  // for dashboard.js (alert chip / banner open the dashboard)
+  window.AGVUI = { openDrawer: openDrawer, curTab: () => curTab, drawerVisible: drawerVisible };
+
   // ------------------------------------------------------------------ boot
+  setWide(store.get('wide') === '1');
   setCtl(store.get('ctl'));
   body.classList.toggle('drawer-collapsed', store.get('collapsed') === '1');
   selectTab(store.get('tab') || 'mode');
