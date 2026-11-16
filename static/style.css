@@ -49,7 +49,9 @@
   --sb: env(safe-area-inset-bottom, 0px);
   --gap: 10px;
   --joy: 140px;
-  --thr-h: min(230px, calc(100dvh - var(--bar-h) - 120px));
+  --lift: 18px;          /* drive controls sit a bit above the bottom edge (grip / home bar) */
+  --ctrls-w: 306px;      /* 6 view buttons in a row */
+  --thr-h: min(230px, calc(100dvh - var(--bar-h) - 136px));
   --str-w: 260px;
   --drawer-w: 380px;
 }
@@ -251,7 +253,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   display: flex; align-items: center; gap: 6px;
   padding: 4px;
   border-radius: 12px;
-  max-width: calc(100% - 2 * var(--gap) - 64px - var(--sl) - var(--sr));
+  max-width: calc(100% - 3 * var(--gap) - var(--ctrls-w) - var(--sl) - var(--sr));
   overflow-x: auto; scrollbar-width: none;
 }
 .toolbar::-webkit-scrollbar { display: none; }
@@ -261,15 +263,15 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 #cancelNav { flex: none; padding: 5px 10px; font-size: 13px; }
 #cancelNav:disabled { display: none; }
 
-/* ---- view controls (right edge) */
+/* ---- view controls: one row top-right (the right edge belongs to the steering thumb);
+        a column on the right edge in portrait */
 .map-ctrls {
   position: absolute; z-index: 5;
   top: var(--gap); right: calc(var(--gap) + var(--sr));
-  display: flex; flex-direction: column; gap: 6px;
-  width: 52px;
+  display: flex; flex-direction: row; gap: 6px;
 }
 .icon-btn {
-  width: 52px; height: 38px; padding: 0 4px;
+  width: 46px; height: 38px; padding: 0 4px;
   font-size: 19px; line-height: 1;
   border-radius: 10px;
 }
@@ -289,7 +291,13 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 }
 .overlay:empty { display: none; }
 .ov-view { top: calc(var(--gap) + 52px); left: calc(var(--gap) + var(--sl)); max-width: calc(100% - 100px); }
-.ov-cursor { bottom: var(--gap); right: calc(var(--gap) + 62px + var(--sr)); font-family: var(--mono); }
+.ov-cursor { bottom: var(--gap); left: 50%; transform: translateX(-50%); font-family: var(--mono); }
+/* where app.js draws the scale bar (its right edge / bottom) */
+.scale-anchor {
+  position: absolute; pointer-events: none; visibility: hidden;
+  top: calc(var(--gap) + 52px); right: calc(var(--gap) + var(--sr));
+  width: 120px; height: 14px;
+}
 
 /* ---- tool hint + waypoint bar: top-centre under the toolbar (the bottom corners belong to
         the drive controls) */
@@ -297,7 +305,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   position: absolute; z-index: 6;
   top: calc(var(--gap) + 84px);
   left: calc(var(--gap) + var(--sl) + 100px);
-  right: calc(var(--gap) + var(--sr) + 62px);
+  right: calc(var(--gap) + var(--sr) + 100px);
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   pointer-events: none;
 }
@@ -316,7 +324,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 .drive-dock {
   position: absolute; z-index: 6;
   left: calc(var(--gap) + var(--sl));
-  bottom: calc(var(--gap) + var(--sb));
+  bottom: calc(var(--gap) + var(--sb) + var(--lift));
   display: flex; align-items: flex-end; gap: 8px;
   pointer-events: none;
 }
@@ -360,8 +368,8 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 /* ---- two-thumb controls: throttle (left, vertical) + steering (right, horizontal) */
 .steer-dock {
   position: absolute; z-index: 6;
-  right: calc(var(--gap) + var(--sr) + 62px);
-  bottom: calc(var(--gap) + var(--sb));
+  right: calc(var(--gap) + var(--sr));
+  bottom: calc(var(--gap) + var(--sb) + var(--lift));
 }
 .slider {
   pointer-events: auto;
@@ -685,6 +693,7 @@ body.drawer-open .drawer { transform: none; visibility: visible; }
   .icon-btn { height: 34px; }
   #viewBtn { min-height: 34px; }
   .ov-view { top: calc(var(--gap) + 46px); }
+  .scale-anchor { top: calc(var(--gap) + 46px); }
   .dock-bottom { top: calc(var(--gap) + 76px); }
   .rotate-hint { top: calc(var(--gap) + 46px); }
 }
@@ -722,8 +731,12 @@ body.drawer-open .drawer { transform: none; visibility: visible; }
   }
   :root { --str-w: min(240px, calc(100vw - 84px - 62px - 4 * var(--gap))); --thr-h: 210px; }
   .drive-dock { flex-direction: column-reverse; align-items: flex-start; }
+  :root { --ctrls-w: 52px; }
+  .map-ctrls { flex-direction: column; width: 52px; }
+  .icon-btn { width: 52px; }
+  .scale-anchor { top: calc(var(--gap) + 96px); right: calc(2 * var(--gap) + 52px); }
   .dock-bottom { left: calc(var(--gap) + var(--sl)); right: calc(var(--gap) + 62px); }
-  .toolbar { max-width: calc(100% - 2 * var(--gap) - 62px); }
+  .toolbar { max-width: calc(100% - 3 * var(--gap) - 52px); }
   .seg .tool { padding: 6px 8px; font-size: 13px; }
 }
 

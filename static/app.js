@@ -1297,7 +1297,13 @@
   function drawScaleBar(v) {
     const len = niceStep(90 / v.scale);
     const px = len * v.scale;
-    const x0 = W - 72 - px, y0 = 30;   // top-right, left of the view buttons
+    // position comes from the CSS-placed #scaleAnchor (right end of the bar = its right edge)
+    let x0 = W - 16 - px, y0 = 30;
+    const an = $('scaleAnchor');
+    if (an) {
+      const ar = an.getBoundingClientRect(), br = box.getBoundingClientRect();
+      if (ar.width || ar.height) { x0 = ar.right - br.left - px; y0 = ar.bottom - br.top; }
+    }
     ctx.strokeStyle = C.text;
     ctx.fillStyle = C.text;
     ctx.lineWidth = 2;
