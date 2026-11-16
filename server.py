@@ -168,6 +168,8 @@ def lidar_watchdog():
         try:
             if bridge._scan_rate.hz() > 0:
                 continue
+            if hw.status()['roles']['lidar']['dev'] is None:
+                continue        # no lidar connected: the driver is just waiting for its link
             now = time.time()
             for name in ('lidar', 'mapping', 'nav'):
                 since = pm.running_since(name)
