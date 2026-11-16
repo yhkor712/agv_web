@@ -35,7 +35,7 @@ except Exception as _e:  # noqa
     _IMPORT_ERROR = _e
 
 # ----------------------------------------------------------------------------- constants
-MANUAL_V_MAX = 0.15
+MANUAL_V_MAX = 0.3          # m/s, joystick full deflection (was 0.15; raised 2026-11-16)
 MANUAL_W_MAX = 0.6
 MANUAL_TIMEOUT = 0.3        # deadman: last request must be younger than this
 MANUAL_RATE_HZ = 10.0
