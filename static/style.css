@@ -50,6 +50,7 @@
   --gap: 10px;
   --joy: 140px;
   --lift: 18px;          /* drive controls sit a bit above the bottom edge (grip / home bar) */
+  --thr-in: 56px;        /* throttle moved in from the left edge (user: closer to the middle) */
   --ctrls-w: 306px;      /* 6 view buttons in a row */
   --thr-h: min(230px, calc(100dvh - var(--bar-h) - 136px));
   --str-w: 260px;
@@ -323,7 +324,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 /* ---- joystick + speed HUD (bottom-left) */
 .drive-dock {
   position: absolute; z-index: 6;
-  left: calc(var(--gap) + var(--sl));
+  left: calc(var(--gap) + var(--sl) + var(--thr-in));
   bottom: calc(var(--gap) + var(--sb) + var(--lift));
   display: flex; align-items: flex-end; gap: 8px;
   pointer-events: none;
@@ -731,7 +732,7 @@ body.drawer-open .drawer { transform: none; visibility: visible; }
   }
   :root { --str-w: min(240px, calc(100vw - 84px - 62px - 4 * var(--gap))); --thr-h: 210px; }
   .drive-dock { flex-direction: column-reverse; align-items: flex-start; }
-  :root { --ctrls-w: 52px; }
+  :root { --ctrls-w: 52px; --thr-in: 0px; }
   .map-ctrls { flex-direction: column; width: 52px; }
   .icon-btn { width: 52px; }
   .scale-anchor { top: calc(var(--gap) + 96px); right: calc(2 * var(--gap) + 52px); }
