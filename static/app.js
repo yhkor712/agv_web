@@ -35,7 +35,7 @@
   // ------------------------------------------------------------------ app state
   const S = {
     config: null,
-    limits: { manual_v: 0.3, manual_w: 1.0 },
+    limits: { manual_v: 0.5, manual_w: 1.5 },
     // steering geometry (server config): stick position -> front-wheel angle -> yaw rate
     steer: { wheelbase: 0.15, max_angle: 0.31, v_min: 0.05 },
     state: null,
@@ -1624,10 +1624,10 @@
   // Response curves (shared by the knob labels): throttle expo for fine low-speed control,
   // mild steering expo for fine corrections around straight; both still reach 100 %.
   // THROTTLE_MIN: first speed past the dead zone (the motors barely move below it)
-  const THROTTLE_MIN = 0.1;   // fraction of manual_v (0.03 m/s at 0.3)
+  const THROTTLE_MIN = 0.08;  // fraction of manual_v (0.04 m/s at 0.5)
   const throttleCurve = (a) => {
     const x = deadzone(a, 0.06);
-    return x === 0 ? 0 : Math.sign(x) * (THROTTLE_MIN + (1 - THROTTLE_MIN) * Math.pow(Math.abs(x), 1.6));
+    return x === 0 ? 0 : Math.sign(x) * (THROTTLE_MIN + (1 - THROTTLE_MIN) * Math.pow(Math.abs(x), 1.25));
   };
   const steerCurve = (a) => expo(deadzone(a, 0.04), 1.3);
   // Target from the held inputs: { v: speed m/s, s: steering -1 (right) .. 1 (left) }.
@@ -1648,7 +1648,9 @@
   }
   // Speed-up ramp: speeding up is limited to RAMP_ACCEL; slowing down is immediate and a
   // direction change passes through 0 first. Releasing the controls stops at once (sendZero).
-  const RAMP_ACCEL = 0.8;   // m/s^2  (0 -> 0.3 m/s in ~0.4 s)
+  // Kept light on purpose: the base board already ramps its motors (~0.3-0.5 s to target,
+  // measured 2026-11-16), a second slow ramp here made the car feel sluggish.
+  const RAMP_ACCEL = 4.0;   // m/s^2  (0 -> 0.5 m/s in ~0.12 s)
   function rampSpeed(target) {
     const now = performance.now();
     const dt = drive.rampAt ? Math.min(0.2, (now - drive.rampAt) / 1000) : 0.05;
@@ -1675,7 +1677,15 @@
       epoch: active ? drive.epoch : (S.epoch == null ? 0 : S.epoch),
     };
     if (active) { drive.inflight = true; drive.inflightAt = Date.now(); }
+    const t0 = performance.now();
     return api('api/cmd_vel', body, { quiet: true, timeout: 2000 }).then((r) => {
+      if (r.ok) {
+        const rtt = performance.now() - t0;
+        drive.rtt = drive.rtt == null ? rtt : drive.rtt * 0.8 + rtt * 0.2;
+        const el = $('stRtt');
+        setText(el, Math.round(drive.rtt) + ' ms');
+        setCls(el, drive.rtt < 80 ? 'good' : drive.rtt < 200 ? 'warnc' : 'bad');
+      }
       const current = active && session === drive.session;
       if (current) drive.inflight = false;
       if (r.ok) return r;                           // includes {ignored:true} for out-of-order seq
