@@ -82,11 +82,23 @@
           <div class="joy-ring"></div>
           <div id="joyKnob" class="joy-knob"></div>
         </div>
+        <div id="thr" class="slider slider-v" aria-label="油門：往上拖前進、往下拖後退" role="application">
+          <span class="sl-mark sl-a">前進</span><span class="sl-mark sl-b">後退</span>
+          <div class="sl-axis"></div>
+          <div id="thrKnob" class="slider-knob"></div>
+        </div>
         <dl class="hud" aria-label="速度">
           <dt>指令</dt><dd><span id="cmdV">0.00 m/s</span><span id="cmdW">0.00 rad/s</span></dd>
           <dt>實際</dt><dd><span id="odomV">—</span><span id="odomW">—</span></dd>
           <dt>手動</dt><dd><span id="manualState">—</span></dd>
         </dl>
+      </div>
+      <div class="steer-dock">
+        <div id="str" class="slider slider-h" aria-label="方向：往左拖左轉、往右拖右轉" role="application">
+          <span class="sl-mark sl-a">◀ 左</span><span class="sl-mark sl-b">右 ▶</span>
+          <div class="sl-axis"></div>
+          <div id="strKnob" class="slider-knob"></div>
+        </div>
       </div>
 
       <div id="stopBanner" class="stop-banner" role="status" aria-live="assertive" hidden>
@@ -138,6 +150,12 @@
       </section>
 
       <section id="tabStatus" class="tab-panel" role="tabpanel" data-tab="status" hidden>
+        <h2>操控方式</h2>
+        <div class="ctl-choice" role="radiogroup" aria-label="操控方式">
+          <button type="button" class="ctl-opt" data-ctl="dual" aria-pressed="false"><b>雙手</b><span>左手油門、右手方向</span></button>
+          <button type="button" class="ctl-opt" data-ctl="joy" aria-pressed="false"><b>單搖桿</b><span>適合滑鼠</span></button>
+        </div>
+        <h2>狀態</h2>
         <dl class="kv status-kv">
           <dt>即時連線</dt><dd id="stConn">—</dd>
           <dt>ROS</dt><dd id="stRos">—</dd>

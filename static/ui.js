@@ -162,7 +162,24 @@
   if (portraitPhone.addEventListener) portraitPhone.addEventListener('change', renderRotate);
   else if (portraitPhone.addListener) portraitPhone.addListener(renderRotate);
 
+  // ------------------------------------------------------------------ control mode
+  // dual = throttle (left thumb) + steering (right thumb); joy = single joystick (mouse).
+  // Default: dual on touch screens, joystick with a mouse.
+  const ctlOpts = Array.prototype.slice.call(document.querySelectorAll('.ctl-opt'));
+  function setCtl(mode) {
+    if (mode !== 'dual' && mode !== 'joy') mode = window.matchMedia('(pointer: coarse)').matches ? 'dual' : 'joy';
+    body.dataset.ctl = mode;
+    ctlOpts.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ctl === mode)));
+    window.dispatchEvent(new Event('resize'));   // re-place slider knobs / canvas
+  }
+  ctlOpts.forEach((b) => b.addEventListener('click', () => {
+    store.set('ctl', b.dataset.ctl);
+    setCtl(b.dataset.ctl);
+    b.blur();
+  }));
+
   // ------------------------------------------------------------------ boot
+  setCtl(store.get('ctl'));
   body.classList.toggle('drawer-collapsed', store.get('collapsed') === '1');
   selectTab(store.get('tab') || 'mode');
   renderDrawer();

@@ -36,7 +36,7 @@ except Exception as _e:  # noqa
 
 # ----------------------------------------------------------------------------- constants
 MANUAL_V_MAX = 0.3          # m/s, joystick full deflection (was 0.15; raised 2026-11-16)
-MANUAL_W_MAX = 0.6
+MANUAL_W_MAX = 1.0          # rad/s; full steering at 0.3 m/s needs ~0.65 (see app.js steerToW)
 MANUAL_TIMEOUT = 0.3        # deadman: last request must be younger than this
 MANUAL_RATE_HZ = 10.0
 MANUAL_MAX_CLIENTS = 64     # remembered client_id -> last applied seq entries

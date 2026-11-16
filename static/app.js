@@ -35,7 +35,9 @@
   // ------------------------------------------------------------------ app state
   const S = {
     config: null,
-    limits: { manual_v: 0.15, manual_w: 0.6 },
+    limits: { manual_v: 0.3, manual_w: 1.0 },
+    // steering geometry (server config): stick position -> front-wheel angle -> yaw rate
+    steer: { wheelbase: 0.15, max_angle: 0.31, v_min: 0.05 },
     state: null,
     scan: null,
     scanAt: 0,            // performance.now() of last scan
@@ -256,6 +258,8 @@
     const lim = d.limits || {};
     if (isNum(lim.manual_v) && lim.manual_v > 0) S.limits.manual_v = lim.manual_v;
     if (isNum(lim.manual_w) && lim.manual_w > 0) S.limits.manual_w = lim.manual_w;
+    const sg = d.steer || {};
+    ['wheelbase', 'max_angle', 'v_min'].forEach((k) => { if (isNum(sg[k]) && sg[k] > 0) S.steer[k] = sg[k]; });
     setText($('limitsText'), S.limits.manual_v.toFixed(2) + ' m/s · ' + S.limits.manual_w.toFixed(2) + ' rad/s');
     setText($('stDomain'), d.domain_id != null ? String(d.domain_id) : '—');
     buildProcRows();
@@ -1579,6 +1583,8 @@
   let cmdSeq = 0;           // strictly increasing per page load
   const drive = {
     joyId: null, jx: 0, jy: 0,
+    thrId: null, thr: 0,    // two-thumb controls: throttle slider (-1 back .. 1 forward)
+    strId: null, str: 0,    //                     steering slider (-1 right .. 1 left)
     keys: new Set(),        // drive keys physically held (fresh presses only)
     timer: null, inflight: false, inflightAt: 0, lastCmd: { v: 0, w: 0 },
     latched: false, latchMsg: '',
@@ -1601,27 +1607,40 @@
       .catch(() => { /* SSE state carries it too */ });
   }
 
-  // Car-like steering: left/right always means front wheels left/right, also when reversing.
-  // /cmd_vel.angular.z is the body yaw rate; for an Ackermann car backing up with the wheels
-  // turned left the body turns clockwise (w < 0), so w flips sign when v < 0.
-  function carSteer(v, steer) { return v < 0 ? -steer : steer; }
+  // Steering = front-wheel angle, like a car: a stick position gives the same wheel angle at any
+  // speed (and left is left also when reversing). /cmd_vel.angular.z is the body yaw rate, so
+  // send w = v*tan(angle)/L; agv_base.py inverts it with the same |v| floor (v_min) and gets
+  // the angle back (it also applies the measured steering gain).
+  function steerToW(v, s) {
+    const g = S.steer;
+    const ang = clamp(s, -1, 1) * g.max_angle;
+    const ve = v < 0 ? -Math.max(-v, g.v_min) : Math.max(v, g.v_min);
+    return clamp(ve * Math.tan(ang) / g.wheelbase, -S.limits.manual_w, S.limits.manual_w);
+  }
+  const deadzone = (a, dz) => (Math.abs(a) < dz ? 0 : Math.sign(a) * (Math.abs(a) - dz) / (1 - dz));
   function cmdNow() {
     if (drive.latched) return { v: 0, w: 0 };
-    const lv = S.limits.manual_v, lw = S.limits.manual_w;
+    const lv = S.limits.manual_v;
     if (drive.joyId !== null) {
-      const dz = 0.1;
-      const shape = (a) => (Math.abs(a) < dz ? 0 : Math.sign(a) * (Math.abs(a) - dz) / (1 - dz));
       // up = forward (+v); left = front wheels left
-      const v = r3(clamp(-shape(drive.jy), -1, 1) * lv);
-      return { v: v, w: r3(carSteer(v, clamp(-shape(drive.jx), -1, 1) * lw)) };
+      const v = r3(clamp(-deadzone(drive.jy, 0.1), -1, 1) * lv);
+      return { v: v, w: r3(steerToW(v, -deadzone(drive.jx, 0.1))) };
+    }
+    if (drive.thrId !== null || drive.strId !== null) {
+      // throttle with an expo curve: fine control at low speed, full speed at the end stop
+      const t = deadzone(drive.thr, 0.06);
+      const v = r3(Math.sign(t) * Math.pow(Math.abs(t), 1.6) * lv);
+      return { v: v, w: r3(steerToW(v, deadzone(drive.str, 0.04))) };
     }
     const k = drive.keys;
     const f = (k.has('up') ? 1 : 0) - (k.has('down') ? 1 : 0);
     const t = (k.has('left') ? 1 : 0) - (k.has('right') ? 1 : 0);
     const v = r3(f * lv);
-    return { v: v, w: r3(carSteer(v, t * lw)) };
+    return { v: v, w: r3(steerToW(v, t)) };
   }
-  function inputHeld() { return drive.joyId !== null || drive.keys.size > 0; }
+  function inputHeld() {
+    return drive.joyId !== null || drive.thrId !== null || drive.strId !== null || drive.keys.size > 0;
+  }
   function driveActive() { return !drive.latched && inputHeld(); }
 
   function postCmd(c, active) {
@@ -1685,7 +1704,10 @@
     drive.lastCmd = { v: 0, w: 0 };
     drive.jx = 0;
     drive.jy = 0;
+    drive.thr = 0;
+    drive.str = 0;
     setKnob();
+    placeSliders();
     renderCmd();
     checkUnlatch();              // nothing held -> free immediately
     renderLatch();
@@ -1698,6 +1720,7 @@
   }
   function renderLatch() {
     joyEl.classList.toggle('latched', drive.latched);
+    document.querySelectorAll('.slider').forEach((el) => el.classList.toggle('latched', drive.latched));
     renderManualState();
     renderStopBanner();
   }
@@ -1764,6 +1787,63 @@
   window.addEventListener('pointercancel', onJoyEnd, true);
   joyEl.addEventListener('contextmenu', (e) => e.preventDefault());
 
+  // ------------------------------------------------------------------ two-thumb controls
+  // Left thumb: throttle (vertical), right thumb: steering (horizontal). Both spring back to 0
+  // on release and are relative: the value is the drag distance from where the finger landed,
+  // so touching the end of the track never jumps to full speed / full lock.
+  const sliders = [];
+  function placeSliders() { sliders.forEach((sl) => sl.place()); }
+  function makeSlider(el, knobEl, axis, idKey, valKey) {
+    let origin = 0;
+    const travel = () => {
+      const r = el.getBoundingClientRect();
+      return Math.max(10, (axis === 'y' ? r.height : r.width) / 2 - 29);
+    };
+    const coord = (e) => (axis === 'y' ? e.clientY : e.clientX);
+    function place() {
+      const off = (-drive[valKey] * travel()).toFixed(1);
+      knobEl.style.transform = axis === 'y' ? 'translateY(' + off + 'px)' : 'translateX(' + off + 'px)';
+    }
+    function fromEvent(e) {
+      if (drive.latched) return;   // latched: stays centred, nothing is commanded
+      drive[valKey] = clamp(-(coord(e) - origin) / travel(), -1, 1);
+      place();
+    }
+    function release() {
+      if (drive[idKey] === null) return;
+      const id = drive[idKey];
+      drive[idKey] = null;
+      drive[valKey] = 0;
+      el.classList.remove('active');
+      try { if (el.hasPointerCapture && el.hasPointerCapture(id)) el.releasePointerCapture(id); } catch (err) { /* ignore */ }
+      place();
+      driveUpdate();
+    }
+    el.addEventListener('pointerdown', (e) => {
+      if (drive[idKey] !== null) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      drive[idKey] = e.pointerId;    // tracked even when latched, to know when it is released
+      origin = coord(e);
+      el.classList.add('active');
+      fromEvent(e);
+      driveUpdate();
+    });
+    el.addEventListener('pointermove', (e) => { if (e.pointerId === drive[idKey]) fromEvent(e); });
+    const onEnd = (e) => { if (e.pointerId === drive[idKey]) release(); };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, onEnd));
+    window.addEventListener('pointerup', onEnd, true);
+    window.addEventListener('pointercancel', onEnd, true);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    const sl = { place: place, release: release };
+    sliders.push(sl);
+    return sl;
+  }
+  makeSlider($('thr'), $('thrKnob'), 'y', 'thrId', 'thr');
+  makeSlider($('str'), $('strKnob'), 'x', 'strId', 'str');
+  window.addEventListener('resize', placeSliders);
+
   const KEYMAP = {
     KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
     KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
@@ -1804,6 +1884,7 @@
   function releaseAll() {
     drive.keys.clear();
     releaseJoy();
+    sliders.forEach((sl) => sl.release());
     driveUpdate();
   }
   // keyups are lost while the window is unfocused: forget held keys. Any key still physically

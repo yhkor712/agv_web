@@ -174,6 +174,23 @@ pm.pre_stop = _pre_stop
 pm.on_exit = _on_exit
 
 
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return float(default)
+
+
+# Steering geometry for the web controls (same values agv_base.py uses): the page turns a
+# steering-stick position into the yaw rate that makes agv_base command that wheel angle.
+STEER_GEOMETRY = {
+    'wheelbase': _env_float('AGV_WHEELBASE', '0.15'),
+    # largest front-wheel angle actually reached = clamp sent to the board x measured gain
+    'max_angle': round(_env_float('AGV_MAX_STEER', '0.6') * _env_float('AGV_STEER_GAIN', '1.0'), 4),
+    'v_min': 0.05,          # agv_base V_MIN_FOR_STEER
+}
+
+
 def config_payload():
     return {
         'ok': True,
@@ -181,6 +198,7 @@ def config_payload():
         'domain_id': DOMAIN_ID,
         'estop_epoch': bridge.estop_epoch(),
         'limits': {'manual_v': MANUAL_V_MAX, 'manual_w': MANUAL_W_MAX},
+        'steer': dict(STEER_GEOMETRY),
         'profiles': pm.profile_names(),
         'profile_info': pm.profile_info(),
         'initial_pose_default': dict(INITIAL_POSE_DEFAULT),
