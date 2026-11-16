@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""AGV web control panel - Flask server (Python 3.8, ROS 2 Galactic).
+"""AGV web control panel - Flask server (Python 3.10, ROS 2 Humble, runs in Docker).
 
-Run via run.sh (sources ROS workspaces), or `python3 server.py` from an already-sourced shell.
+Run via run.sh (sources /opt/ros/humble), or `python3 server.py` from an already-sourced shell.
 Env: AGV_DOMAIN_ID (default 1), AGV_WEB_PORT (default 8080), AGV_WEB_HOST (default 0.0.0.0).
 """
 import collections

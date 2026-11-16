@@ -5,3 +5,5 @@ __pycache__/
 .agv_ports.json
 .nav_params.yaml
 maps/selected.json
+.agv_procs.json
+*.tmp

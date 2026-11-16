@@ -1,7 +1,8 @@
 """Start/stop named ROS launch profiles as process groups and capture their output.
 
-Python 3.8 compatible. Each profile runs as `bash -c "<source workspaces>; exec <cmd>"` in its own
-session (start_new_session=True) so the whole tree can be signalled via its process group.
+ROS 2 Humble (Docker image, see docker/). Each profile runs as `bash -c "<source ROS>; exec <cmd>"`
+in its own session (start_new_session=True) so the whole tree can be signalled via its process
+group.
 
 Start/stop requests are asynchronous: request_start()/request_stop() return at once and a single
 worker thread executes the operations in order. status() reports a per-profile `phase`
@@ -19,36 +20,32 @@ import time
 
 HOME = os.path.expanduser('~')
 
-# Same list as run.sh. local_setup.bash avoids re-sourcing each workspace's build-time underlays.
-ROS_SETUP_FILES = [
-    '/opt/ros/galactic/setup.bash',
-    os.path.join(HOME, 'SLAM/costmap_converter/install/local_setup.bash'),
-    os.path.join(HOME, 'SLAM/teb_local_planner/install/local_setup.bash'),
-    os.path.join(HOME, 'SLAM/nav_car/install/local_setup.bash'),
-    os.path.join(HOME, 'SLAM/serial_ws/install/local_setup.bash'),
-]
+# Same as run.sh. Everything (Nav2, slam_toolbox, robot_localization) comes from apt; the panel's
+# own drivers are plain Python scripts, so there is no colcon workspace to source.
+ROS_SETUP_FILES = ['/opt/ros/humble/setup.bash']
 
 SERIAL_DEVICES = ['/dev/ttyUSB0', '/dev/ttyUSB1']
 _LAUNCH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'launch')
+# Meaning of the 2nd base-board command float: steer_angle | yaw_rate (see agv_base.py).
+BASE_MODE = os.environ.get('AGV_BASE_MODE', 'steer_angle')
+_HW_ARGS = ' lidar_port:={lidar} base_port:={base} base_mode:=' + BASE_MODE
 
 PROFILES = collections.OrderedDict([
     ('lidar', {
-        # Lidar + base serial node + base_link->laser TF (manual drive without Nav2).
+        # Lidar + base driver + EKF + static TFs (manual drive without Nav2).
         'label': u'手動模式（光達＋底盤）',
-        'cmd': 'ros2 launch ' + os.path.join(_LAUNCH_DIR, 'manual_launch.py')
-               + ' lidar_port:={lidar} base_port:={base}',
+        'cmd': 'ros2 launch ' + os.path.join(_LAUNCH_DIR, 'manual_launch.py') + _HW_ARGS,
     }),
     ('mapping', {
         # Manual mode + slam_toolbox: drive around, the map grows, save it from the panel.
         'label': u'建圖模式',
-        'cmd': 'ros2 launch ' + os.path.join(_LAUNCH_DIR, 'mapping_launch.py')
-               + ' lidar_port:={lidar} base_port:={base}',
+        'cmd': 'ros2 launch ' + os.path.join(_LAUNCH_DIR, 'mapping_launch.py') + _HW_ARGS,
     }),
     ('nav', {
-        # nav_car's nav_launch.py with detectable serial ports and the map selected in the panel.
+        # Manual-mode hardware + map_server/AMCL + Nav2 with the map selected in the panel.
         'label': u'導航模式',
-        'cmd': 'ros2 launch ' + os.path.join(_LAUNCH_DIR, 'nav_launch.py')
-               + ' lidar_port:={lidar} base_port:={base} params_file:={params}',
+        'cmd': 'ros2 launch ' + os.path.join(_LAUNCH_DIR, 'nav_launch.py') + _HW_ARGS
+               + ' params_file:={params}',
     }),
 ])
 
@@ -482,7 +479,7 @@ class ProcessManager(object):
         """True if the inherited environment (run.sh) already has the ROS workspaces.
         Sourcing the setup files takes several seconds on the Pi, so skip it if possible."""
         app = os.environ.get('AMENT_PREFIX_PATH', '')
-        return all(k in app for k in ('galactic', 'teb_local_planner', 'nav_car', 'serial_port'))
+        return '/opt/ros/humble' in app
 
     def _build_script(self, cmd):
         parts = []
@@ -672,7 +669,8 @@ class ProcessManager(object):
                         ours.add(p.pgid)
             for pid in self._all_pids():
                 cl = _read_cmdline(pid)
-                if not cl or ('rplidar_node' not in cl and 'serial_port_node' not in cl):
+                if not cl or not any(k in cl for k in ('rplidar_py.py', 'agv_base.py',
+                                                       'rplidar_node', 'serial_port_node')):
                     continue
                 if cl.startswith('bash -c') or _proc_pgid(pid) in ours:
                     continue

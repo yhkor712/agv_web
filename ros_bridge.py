@@ -1,4 +1,4 @@
-"""rclpy bridge for the AGV web server (ROS 2 Galactic, Python 3.8).
+"""rclpy bridge for the AGV web server (ROS 2 Humble, Python 3.10).
 
 One node, spun by a MultiThreadedExecutor in a background thread. All getters return plain
 dicts (JSON-ready) and are thread-safe. Commands raise BridgeError(status, message) on failure.

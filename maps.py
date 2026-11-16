@@ -1,7 +1,7 @@
 """Saved maps for the AGV web panel: list / save (from the live /map) / select for nav mode.
 
 Maps live in ~/agv_web/maps/<name>.yaml + .pgm (nav2 map_server format). The original map
-~/Downloads/mymap3.yaml is always listed as read-only 'mymap3'. The selection is stored in
+maps/mymap3.yaml is always listed as read-only 'mymap3'. The selection is stored in
 maps/selected.json and turned into a Nav2 params file by nav_params_file() when nav starts.
 """
 import json
@@ -13,13 +13,14 @@ import time
 
 import yaml
 
-HOME = os.path.expanduser('~')
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MAPS_DIR = os.path.join(BASE_DIR, 'maps')
+CONFIG_DIR = os.path.join(BASE_DIR, 'config')
 SELECTED_FILE = os.path.join(MAPS_DIR, 'selected.json')
 NAV_PARAMS_OUT = os.path.join(BASE_DIR, '.nav_params.yaml')
-BUILTIN = {'mymap3': os.path.join(HOME, 'Downloads', 'mymap3.yaml')}
-NAV_PARAMS_SRC = os.path.join(HOME, 'SLAM/nav_car/install/nav_car/share/nav_car/config/teb_local_nav2_params.yaml')
+BUILTIN = {'mymap3': os.path.join(MAPS_DIR, 'mymap3.yaml')}
+NAV_PARAMS_SRC = os.path.join(CONFIG_DIR, 'nav2_params.yaml')
+BT_XML_KEYS = ('default_nav_to_pose_bt_xml', 'default_nav_through_poses_bt_xml')
 DEFAULT_SELECTED = 'mymap3'
 NAME_RE = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
 SAVE_TIMEOUT_S = 25.0
@@ -144,15 +145,19 @@ def save(name, overwrite=False, domain_id=None):
 
 
 def nav_params_file():
-    """Write nav_car's Nav2 params with map_server.yaml_filename -> the selected map.
-    Returns the params file path (nav_car's original if anything goes wrong)."""
-    try:
-        with open(NAV_PARAMS_SRC) as f:
-            params = yaml.safe_load(f)
-        ms = params.setdefault('map_server', {}).setdefault('ros__parameters', {})
-        ms['yaml_filename'] = _path_for(selected())
-        with open(NAV_PARAMS_OUT, 'w') as f:
-            yaml.safe_dump(params, f, default_flow_style=False, sort_keys=False)
-        return NAV_PARAMS_OUT
-    except Exception:
-        return NAV_PARAMS_SRC
+    """Write config/nav2_params.yaml to .nav_params.yaml with map_server.yaml_filename -> the
+    selected map and the bt_navigator BT XML paths made absolute. Returns the written path.
+    Raises on failure (the source file alone has no map and relative BT paths)."""
+    with open(NAV_PARAMS_SRC) as f:
+        params = yaml.safe_load(f)
+    ms = params.setdefault('map_server', {}).setdefault('ros__parameters', {})
+    ms['yaml_filename'] = _path_for(selected())
+    bt = params.setdefault('bt_navigator', {}).setdefault('ros__parameters', {})
+    for key in BT_XML_KEYS:
+        if bt.get(key) and not os.path.isabs(bt[key]):
+            bt[key] = os.path.join(CONFIG_DIR, bt[key])
+    tmp = NAV_PARAMS_OUT + '.tmp'
+    with open(tmp, 'w') as f:
+        yaml.safe_dump(params, f, default_flow_style=False, sort_keys=False)
+    os.replace(tmp, NAV_PARAMS_OUT)
+    return NAV_PARAMS_OUT

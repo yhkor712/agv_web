@@ -1,0 +1,32 @@
+# AGV web control panel (ROS 2 Humble) - replaces the old agv-web systemd service.
+#   cd ~/agv_web/docker
+#   sudo docker compose build          # after changing the Dockerfile only
+#   sudo docker compose up -d          # start (also restarts automatically after reboot)
+#   sudo docker compose logs -f        # server log
+#   sudo docker compose restart        # after changing the panel's code (bind-mounted)
+#   sudo docker compose down           # stop
+name: agv
+services:
+  agv:
+    image: agv-humble:latest
+    build: .
+    container_name: agv
+    restart: unless-stopped
+    init: true                    # tini as PID 1: forwards SIGTERM to the server, reaps zombies
+    stop_grace_period: 45s        # server E-STOPs nav and stops its launch groups (<= ~25 s)
+    network_mode: host            # web port 8080 and ROS 2 DDS on the host network
+    ipc: host
+    environment:
+      AGV_DOMAIN_ID: "1"
+      AGV_WEB_PORT: "8080"
+      AGV_BASE_MODE: steer_angle  # steer_angle | yaw_rate (see agv_base.py)
+      HOME: /home/ubuntu
+    volumes:
+      - /home/ubuntu/agv_web:/home/ubuntu/agv_web
+      - /dev:/dev                 # USB serial adapters appear / disappear at runtime
+    device_cgroup_rules:
+      - "c 188:* rmw"             # /dev/ttyUSB*
+      - "c 166:* rmw"             # /dev/ttyACM*
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

@@ -1,39 +1,26 @@
-"""Mapping mode: lidar + base serial node + base_link->laser TF + slam_toolbox (online async).
+"""Mapping mode: manual-drive hardware + slam_toolbox (online async).
 
 Drive the car around with the web joystick; slam_toolbox publishes a growing /map and TF
-map->odom (the base node publishes odom->base_link). Save it from the web panel (map_saver_cli).
+map->odom (the EKF publishes odom->base_link). Save it from the web panel (map_saver_cli).
 """
 import os
 import sys
 
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from manual_launch import lidar_loop, ekf_node, imu_tf  # noqa: E402  (shared helpers)
-
-SLAM_DEFAULTS = '/opt/ros/galactic/share/slam_toolbox/config/mapper_params_online_async.yaml'
+import agv_common as common  # noqa: E402
 
 
 def generate_launch_description():
-    lidar_port = LaunchConfiguration('lidar_port')
-    base_port = LaunchConfiguration('base_port')
-    return LaunchDescription([
-        DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
-        DeclareLaunchArgument('base_port', default_value='/dev/ttyUSB1'),
-        lidar_loop(lidar_port),
-        ekf_node(),                     # odom->base_link TF (see manual_launch.ekf_node)
-        imu_tf(),
-        Node(package='serial_port', executable='serial_port_node', name='serial_port_node',
-             parameters=[{'_serial_port_name': base_port}], output='log'),
-        Node(package='tf2_ros', executable='static_transform_publisher',
-             name='static_tf_base_laser', output='log',
-             arguments=['-0.03', '0', '0', '0', '0', '0', 'base_link', 'laser']),
+    slam_defaults = os.path.join(get_package_share_directory('slam_toolbox'),
+                                 'config', 'mapper_params_online_async.yaml')
+    return LaunchDescription(common.port_args() + common.hardware() + [
         Node(package='slam_toolbox', executable='async_slam_toolbox_node', name='slam_toolbox',
              output='screen',
-             parameters=[SLAM_DEFAULTS, {
+             parameters=[slam_defaults, {
                  'use_sim_time': False,
                  'mode': 'mapping',
                  'odom_frame': 'odom',

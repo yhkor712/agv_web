@@ -12,7 +12,7 @@ Output matches sllidar_ros2 with angle_compensate:=true, inverted:=false, so the
 base_link->laser TF and maps stay valid: ROS angle = pi - lidar angle (lidar angles are clockwise
 from its 0 mark), 360 bins of 1 deg from -pi, frame 'laser', range 0.15..12 m, inf = no return.
 
-Usage: rplidar_py.py <port> [frame_id]      (Python 3.8, needs pyserial + rclpy)
+Usage: rplidar_py.py <port> [frame_id]      (needs pyserial + rclpy)
 """
 import math
 import sys

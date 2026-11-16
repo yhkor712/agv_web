@@ -1,59 +1,56 @@
-"""Navigation mode for the web panel.
+"""Navigation mode (ROS 2 Humble): hardware + map_server/AMCL + Nav2.
 
-Same as nav_car/launch/nav_launch.py (AMCL + map_server + Nav2 with nav_car's
-teb_local_nav2_params.yaml, static TFs, base serial node, lidar), except that the lidar and base
-serial ports are launch arguments: they differ between cars, and the web server detects them.
-nav_car's own launch file is not modified.
+Nav2 nodes are started directly (not via nav2_bringup) so the set of servers matches this car:
+  localization : map_server, amcl                      (lifecycle_manager_localization)
+  navigation   : controller_server (Regulated Pure Pursuit), planner_server (Smac Hybrid-A*),
+                 behavior_server (backup/wait, no spin), bt_navigator, waypoint_follower
+                                                       (lifecycle_manager_navigation)
+The controller publishes /cmd_vel directly (no velocity_smoother; RPP limits acceleration).
+params_file is the copy written by maps.nav_params_file() (selected map, absolute BT paths).
 """
 import os
 import sys
 
-from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription,
-                            SetEnvironmentVariable)
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from manual_launch import lidar_loop  # noqa: E402  (shared RPLidar restart loop)
+import agv_common as common  # noqa: E402
+
+LOCALIZATION = ['map_server', 'amcl']
+NAVIGATION = ['controller_server', 'planner_server', 'behavior_server', 'bt_navigator',
+              'waypoint_follower']
+TF_REMAP = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
+
+
+def _nav_node(package, executable, name, params):
+    return Node(package=package, executable=executable, name=name, output='screen',
+                parameters=[params], remappings=TF_REMAP)
+
+
+def _lifecycle_manager(name, nodes):
+    return Node(package='nav2_lifecycle_manager', executable='lifecycle_manager', name=name,
+                output='screen',
+                parameters=[{'use_sim_time': False, 'autostart': True, 'node_names': nodes,
+                             'bond_timeout': 10.0}])
 
 
 def generate_launch_description():
-    bringup_dir = get_package_share_directory('nav_car')
-    launch_dir = os.path.join(bringup_dir, 'launch')
+    params = LaunchConfiguration('params_file')
+    return LaunchDescription(common.port_args() + [
+        DeclareLaunchArgument('params_file',
+                              default_value=os.path.join(common.PROJECT_DIR, '.nav_params.yaml')),
+    ] + common.hardware() + [
+        _nav_node('nav2_map_server', 'map_server', 'map_server', params),
+        _nav_node('nav2_amcl', 'amcl', 'amcl', params),
+        _lifecycle_manager('lifecycle_manager_localization', LOCALIZATION),
 
-    lidar_port = LaunchConfiguration('lidar_port')
-    base_port = LaunchConfiguration('base_port')
-    # The web server passes a copy of nav_car's params with map_server.yaml_filename set to the
-    # map selected in the panel (maps.nav_params_file()).
-    params_file = LaunchConfiguration('params_file')
-
-    common = {'namespace': '', 'use_sim_time': 'false', 'autostart': 'true',
-              'params_file': params_file, 'use_lifecycle_mgr': 'false'}
-
-    return LaunchDescription([
-        SetEnvironmentVariable('RCUTILS_LOGGING_BUFFERED_STREAM', '1'),
-        DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
-        DeclareLaunchArgument('base_port', default_value='/dev/ttyUSB1'),
-        DeclareLaunchArgument('params_file', default_value=os.path.join(
-            bringup_dir, 'config', 'teb_local_nav2_params.yaml')),
-
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(launch_dir, 'localization_launch.py')),
-            launch_arguments=common.items()),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(launch_dir, 'navigation_launch.py')),
-            launch_arguments=dict(common, map_subscribe_transient_local='true').items()),
-
-        Node(package='tf2_ros', executable='static_transform_publisher',
-             name='static_transform_publisher', output='screen',
-             arguments=['-0.03', '0', '0', '0', '0', '0', 'base_link', 'laser']),
-        Node(package='tf2_ros', executable='static_transform_publisher',
-             name='static_transform_publisher', output='screen',
-             arguments=['-0.03', '0', '0', '0', '0', '0', 'base_link', 'imu_link']),
-        Node(package='serial_port', executable='serial_port_node', name='serial_port_node',
-             parameters=[{'_serial_port_name': base_port}], output='log'),
-        lidar_loop(lidar_port),
+        _nav_node('nav2_controller', 'controller_server', 'controller_server', params),
+        _nav_node('nav2_planner', 'planner_server', 'planner_server', params),
+        _nav_node('nav2_behaviors', 'behavior_server', 'behavior_server', params),
+        _nav_node('nav2_bt_navigator', 'bt_navigator', 'bt_navigator', params),
+        _nav_node('nav2_waypoint_follower', 'waypoint_follower', 'waypoint_follower', params),
+        _lifecycle_manager('lifecycle_manager_navigation', NAVIGATION),
     ])
