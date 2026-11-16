@@ -196,15 +196,79 @@
     renderSpeed();
   }
   speedEl.addEventListener('input', markEdit);
-  document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => {
-    speedEl.value = b.dataset.speed;
-    markEdit();
-  }));
+  async function saveSettings(changes, okMsg) {
+    const r = await post('api/settings', { settings: changes });
+    toast(r.ok ? okMsg : '儲存失敗：' + r.message, r.ok ? 'ok' : 'error');
+    return r.ok;
+  }
+
+  // ---- gears (next to the drive controls) + presets (settings tab): set manual_speed
+  let gears = [];
+  function renderGears() {
+    const box = $('gearBox'), pre = $('presetBox');
+    if (box.childElementCount !== gears.length) {
+      box.textContent = '';
+      pre.textContent = '';
+      gears.forEach((g) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'gear';
+        b.dataset.speed = g.speed;
+        b.textContent = g.label;
+        b.title = g.label + ' ' + g.speed.toFixed(2) + ' m/s';
+        b.addEventListener('click', async () => {
+          b.blur();
+          if (serverSpeed != null && Math.abs(serverSpeed - g.speed) < 1e-6) return;
+          if (await saveSettings({ manual_speed: g.speed }, '檔位：' + g.label + '（' + g.speed.toFixed(2) + ' m/s）')) {
+            serverSpeed = g.speed;
+            if (!editing) speedEl.value = g.speed;
+            renderSpeed();
+            renderGears();
+          }
+        });
+        box.appendChild(b);
+        const p = document.createElement('button');
+        p.type = 'button';
+        p.className = 'btn small';
+        p.textContent = g.label + ' ' + g.speed.toFixed(2);
+        p.addEventListener('click', () => { speedEl.value = g.speed; markEdit(); });
+        pre.appendChild(p);
+      });
+    }
+    box.querySelectorAll('.gear').forEach((b) => {
+      b.setAttribute('aria-pressed', String(serverSpeed != null && Math.abs(serverSpeed - Number(b.dataset.speed)) < 1e-6));
+    });
+  }
+
+  // ---- autostart mode
+  let autostart = null;
+  function renderAutostart(choices) {
+    const box = $('autostartChoice');
+    if (choices && box.childElementCount !== choices.length) {
+      box.textContent = '';
+      choices.forEach((c) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ctl-opt';
+        b.dataset.val = c[0];
+        b.innerHTML = '<b></b>';
+        b.querySelector('b').textContent = c[1];
+        b.addEventListener('click', async () => {
+          b.blur();
+          if (c[0] === autostart) return;
+          if (await saveSettings({ autostart_mode: c[0] }, '開機自動啟動：' + c[1])) { autostart = c[0]; renderAutostart(); }
+        });
+        box.appendChild(b);
+      });
+    }
+    box.querySelectorAll('.ctl-opt').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.val === autostart)));
+  }
   saveBtn.addEventListener('click', async () => {
     saveBtn.disabled = true;
-    const r = await post('api/settings', { settings: { manual_speed: Number(speedEl.value) } });
-    toast(r.ok ? '已儲存：手動最高速度 ' + Number(speedEl.value).toFixed(2) + ' m/s' : '儲存失敗：' + r.message, r.ok ? 'ok' : 'error');
-    if (r.ok) { serverSpeed = Number(speedEl.value); editing = false; } else saveBtn.disabled = false;
+    const v = Number(speedEl.value);
+    if (await saveSettings({ manual_speed: v }, '已儲存：手動最高速度 ' + v.toFixed(2) + ' m/s')) {
+      serverSpeed = v; editing = false; renderGears();
+    } else saveBtn.disabled = false;
   });
   window.addEventListener('agv:config', (e) => {
     const sets = (e.detail && e.detail.settings) || {};
@@ -215,6 +279,10 @@
       if (!editing) { speedEl.value = serverSpeed; saveBtn.disabled = true; }
       renderSpeed();
     }
+    if (Array.isArray(e.detail && e.detail.gears)) gears = e.detail.gears;
+    renderGears();
+    if (typeof sets.autostart_mode === 'string') autostart = sets.autostart_mode;
+    renderAutostart(sc.autostart_mode && sc.autostart_mode.choices);
   });
 
   // ------------------------------------------------------------------ state stream

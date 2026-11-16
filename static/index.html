@@ -96,11 +96,14 @@
           <div class="sl-fill"></div>
           <div id="thrKnob" class="slider-knob"></div>
         </div>
+        <div class="hud-col">
+        <div id="gearBox" class="gears" role="radiogroup" aria-label="檔位"></div>
         <dl class="hud" aria-label="速度">
           <dt>指令</dt><dd><span id="cmdV">0.00 m/s</span><span id="cmdW">0.00 rad/s</span></dd>
           <dt>實際</dt><dd><span id="odomV">—</span><span id="odomW">—</span></dd>
           <dt>手動</dt><dd><span id="manualState">—</span></dd>
         </dl>
+        </div>
       </div>
       <div class="steer-dock">
         <div id="str" class="slider slider-h" aria-label="方向：往左拖左轉、往右拖右轉" role="application">
@@ -245,12 +248,14 @@
           <output id="setSpeedVal" for="setSpeed">0.50 m/s</output>
         </div>
         <div class="presets">
-          <button type="button" class="btn small" data-speed="0.15">慢 0.15</button>
-          <button type="button" class="btn small" data-speed="0.3">中 0.30</button>
-          <button type="button" class="btn small" data-speed="0.5">快 0.50</button>
+          <span id="presetBox" class="preset-box"></span>
           <button type="button" id="setSave" class="btn primary small" disabled>儲存</button>
         </div>
-        <p class="hint">油門推到底的速度，所有開著的控制台都會一起更新。目前上限：<span id="limitsText">—</span></p>
+        <p class="hint">油門推到底的速度，所有開著的控制台都會一起更新；搖桿旁的「慢 / 中 / 快」檔位也是改這個值。目前上限：<span id="limitsText">—</span></p>
+
+        <h2>開機自動啟動</h2>
+        <div id="autostartChoice" class="ctl-choice four" role="radiogroup" aria-label="開機自動啟動"></div>
+        <p class="hint">樹莓派開機（或網頁服務重新啟動）後自動進入的模式，不必每次到「模式」分頁啟動。</p>
 
         <p class="hint desk-only">鍵盤：W/S 或 ↑/↓ 前後、A/D 或 ←/→ 轉向、空白鍵＝緊急停止。放開即停止；緊急停止後須放開所有按鍵與搖桿才能再操作。</p>
       </section>

@@ -866,3 +866,21 @@ body.drawer-wide .dash .card { margin: 0; }
 .setting-row output { font: 600 15px var(--mono); min-width: 84px; text-align: right; }
 .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .presets #setSave { margin-left: auto; }
+
+/* ---- gears (slow / mid / fast) above the speed HUD */
+.hud-col { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.gears {
+  pointer-events: auto;
+  display: inline-flex; gap: 2px; padding: 3px;
+  border-radius: 11px; background: var(--glass); border: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.gears:empty { display: none; }
+.gear {
+  min-width: 40px; height: 32px; padding: 0 10px;
+  border: 0; border-radius: 8px; background: transparent;
+  font-weight: 700; font-size: 14px; cursor: pointer; touch-action: manipulation;
+}
+.gear[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.preset-box { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.ctl-choice.four { grid-template-columns: repeat(4, 1fr); }
+.ctl-choice.four .ctl-opt { align-items: center; padding: 9px 4px; }

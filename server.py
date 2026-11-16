@@ -219,6 +219,7 @@ def config_payload():
         'limits': {'manual_v': settings.get('manual_speed'), 'manual_w': MANUAL_W_MAX},
         'settings': settings.all(),
         'settings_schema': settings.schema(),
+        'gears': settings.gears(),
         'steer': dict(STEER_GEOMETRY),
         'profiles': pm.profile_names(),
         'profile_info': pm.profile_info(),
@@ -627,6 +628,20 @@ class _DroppedClientFilter(logging.Filter):
         return last.split(':', 1)[0].strip() not in self._EXPECTED
 
 
+AUTOSTART_DELAY_S = 4.0   # let hw_monitor identify the serial devices first
+
+
+def _autostart():
+    mode = settings.get('autostart_mode')
+    if mode == 'none' or mode not in pm.profile_names():
+        return
+    time.sleep(AUTOSTART_DELAY_S)
+    if any(p.get('running') for p in pm.status().values()):
+        return
+    hub.log('info', 'server', u'開機自動啟動：%s' % pm.profile_info()[mode]['label'])
+    pm.request_start(mode)
+
+
 def main():
     logging.getLogger('werkzeug').setLevel(logging.WARNING)
     logging.getLogger('werkzeug').addFilter(_DroppedClientFilter())
@@ -638,6 +653,7 @@ def main():
     hw.start()
     sysmon.start()
     safety.start()
+    threading.Thread(target=_autostart, name='autostart', daemon=True).start()
     threading.Thread(target=broadcaster, name='broadcaster', daemon=True).start()
     threading.Thread(target=lidar_watchdog, name='lidar-watchdog', daemon=True).start()
     app.run(host=HOST, port=PORT, threaded=True, debug=False, use_reloader=False)

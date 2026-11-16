@@ -10,10 +10,16 @@ import yaml
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, 'config', 'agv_config.yaml')
 
-# key: (type, default, min, max, label, unit)
+# numbers : key: (float, default, min, max, label, unit)
+# choices : key: (str, default, [(value, label), ...], None, label, '')
 SCHEMA = {
     'manual_speed': (float, 0.5, 0.05, 1.0, u'手動最高速度', 'm/s'),
+    'autostart_mode': (str, 'lidar', [('none', u'不啟動'), ('lidar', u'手動模式'),
+                                      ('mapping', u'建圖模式'), ('nav', u'導航模式')],
+                       None, u'開機自動啟動', ''),
 }
+# Speed presets (gears) shown next to the drive controls; selecting one sets manual_speed.
+GEARS = [('slow', u'慢', 0.15), ('mid', u'中', 0.3), ('fast', u'快', 0.5)]
 
 
 class ConfigError(Exception):
@@ -46,6 +52,10 @@ class ConfigStore(object):
     @staticmethod
     def _check(key, value):
         typ, _, lo, hi, _, _ = SCHEMA[key]
+        if typ is str:
+            if value not in [c[0] for c in lo]:
+                raise ConfigError(u'必須是：' + u'、'.join(c[1] for c in lo))
+            return value
         try:
             v = typ(value)
         except (TypeError, ValueError):
@@ -65,8 +75,17 @@ class ConfigStore(object):
             return dict(self._values)
 
     def schema(self):
-        return dict((k, {'default': s[1], 'min': s[2], 'max': s[3], 'label': s[4], 'unit': s[5]})
-                    for k, s in SCHEMA.items())
+        out = {}
+        for k, s in SCHEMA.items():
+            if s[0] is str:
+                out[k] = {'default': s[1], 'choices': [list(c) for c in s[2]], 'label': s[4]}
+            else:
+                out[k] = {'default': s[1], 'min': s[2], 'max': s[3], 'label': s[4], 'unit': s[5]}
+        return out
+
+    @staticmethod
+    def gears():
+        return [{'id': g[0], 'label': g[1], 'speed': g[2]} for g in GEARS]
 
     def on_change(self, fn):
         self._listeners.append(fn)
