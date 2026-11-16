@@ -18,7 +18,9 @@
   --estop-edge: #7d0f0f;
   --btn: #e9edf3;
   --btn-hover: #dde3eb;
-  --glass: rgba(255, 255, 255, .86);
+  --glass: rgba(255, 255, 255, .9);
+  --fwd: #16a34a;
+  --rev: #ea7a0c;
   --shadow: 0 1px 2px rgba(15, 23, 42, .10), 0 4px 14px rgba(15, 23, 42, .10);
 
   /* canvas palette (read by app.js) */
@@ -69,7 +71,9 @@
     --estop-edge: #ff8a8a;
     --btn: #263140;
     --btn-hover: #2f3c4e;
-    --glass: rgba(24, 32, 42, .86);
+    --glass: rgba(24, 32, 42, .9);
+    --fwd: #34d07a;
+    --rev: #ff9b3d;
     --shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 4px 16px rgba(0, 0, 0, .35);
 
     --cv-bg: #0b0f14;
@@ -208,7 +212,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 /* glass cards floating over the map */
 .toolbar, .map-ctrls .icon-btn, .float-card, .hud, .overlay, .stop-banner, .rotate-hint {
   background: var(--glass);
-  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
 }
@@ -326,7 +329,6 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   background: radial-gradient(circle at 50% 50%, var(--glass) 0 55%, color-mix(in srgb, var(--btn) 88%, transparent) 56% 100%);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
-  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   touch-action: none;
   user-select: none; -webkit-user-select: none;
   cursor: grab;
@@ -367,12 +369,14 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   flex: none;
   border-radius: 40px;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
   touch-action: none;
   user-select: none; -webkit-user-select: none;
   cursor: grab;
+}
+.slider::before {                  /* invisible margin: a thumb slightly off the track still catches */
+  content: ""; position: absolute; inset: -16px; border-radius: inherit;
 }
 .slider-v { width: 84px; height: var(--thr-h); }
 .slider-h { width: var(--str-w); height: 84px; }
@@ -399,7 +403,21 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   transition: transform .12s ease-out;
   z-index: 1;
 }
+/* bar from the centre to the knob (app.js sets its position), coloured by direction */
+.sl-fill { position: absolute; pointer-events: none; border-radius: 6px; background: var(--accent); opacity: .85; }
+.slider-v .sl-fill { left: 50%; width: 10px; margin-left: -5px; height: 0; }
+.slider-h .sl-fill { top: 50%; height: 10px; margin-top: -5px; width: 0; }
+#thr[data-dir="pos"] .sl-fill { background: var(--fwd); }
+#thr[data-dir="neg"] .sl-fill { background: var(--rev); }
+#thr[data-dir="pos"] .slider-knob { background: var(--fwd); }
+#thr[data-dir="neg"] .slider-knob { background: var(--rev); }
+.slider-knob {
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font: 700 13px/1 var(--mono); letter-spacing: -.02em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+}
 .slider.active { cursor: grabbing; border-color: var(--accent); }
+.slider.active .slider-knob { transform-origin: center; box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent), 0 2px 8px rgba(0, 0, 0, .3); }
 .slider.active .slider-knob { transition: none; filter: brightness(1.12); }
 .slider.latched .slider-knob { background: var(--muted); }
 .slider.latched { border-color: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 45%, transparent); }

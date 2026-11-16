@@ -1297,7 +1297,7 @@
   function drawScaleBar(v) {
     const len = niceStep(90 / v.scale);
     const px = len * v.scale;
-    const x0 = 12, y0 = H - 14;
+    const x0 = W - 72 - px, y0 = 30;   // top-right, left of the view buttons
     ctx.strokeStyle = C.text;
     ctx.fillStyle = C.text;
     ctx.lineWidth = 2;
@@ -1585,6 +1585,8 @@
     joyId: null, jx: 0, jy: 0,
     thrId: null, thr: 0,    // two-thumb controls: throttle slider (-1 back .. 1 forward)
     strId: null, str: 0,    //                     steering slider (-1 right .. 1 left)
+    rampV: 0, rampAt: 0,    // speed actually commanded while ramping up (see rampSpeed)
+    sentAt: 0, lastSteer: 0,
     keys: new Set(),        // drive keys physically held (fresh presses only)
     timer: null, inflight: false, inflightAt: 0, lastCmd: { v: 0, w: 0 },
     latched: false, latchMsg: '',
@@ -1618,26 +1620,49 @@
     return clamp(ve * Math.tan(ang) / g.wheelbase, -S.limits.manual_w, S.limits.manual_w);
   }
   const deadzone = (a, dz) => (Math.abs(a) < dz ? 0 : Math.sign(a) * (Math.abs(a) - dz) / (1 - dz));
+  const expo = (a, e) => Math.sign(a) * Math.pow(Math.abs(a), e);
+  // Response curves (shared by the knob labels): throttle expo for fine low-speed control,
+  // mild steering expo for fine corrections around straight; both still reach 100 %.
+  // THROTTLE_MIN: first speed past the dead zone (the motors barely move below it)
+  const THROTTLE_MIN = 0.1;   // fraction of manual_v (0.03 m/s at 0.3)
+  const throttleCurve = (a) => {
+    const x = deadzone(a, 0.06);
+    return x === 0 ? 0 : Math.sign(x) * (THROTTLE_MIN + (1 - THROTTLE_MIN) * Math.pow(Math.abs(x), 1.6));
+  };
+  const steerCurve = (a) => expo(deadzone(a, 0.04), 1.3);
+  // Target from the held inputs: { v: speed m/s, s: steering -1 (right) .. 1 (left) }.
   function cmdNow() {
-    if (drive.latched) return { v: 0, w: 0 };
+    if (drive.latched) return { v: 0, s: 0 };
     const lv = S.limits.manual_v;
     if (drive.joyId !== null) {
       // up = forward (+v); left = front wheels left
-      const v = r3(clamp(-deadzone(drive.jy, 0.1), -1, 1) * lv);
-      return { v: v, w: r3(steerToW(v, -deadzone(drive.jx, 0.1))) };
+      return { v: r3(clamp(-deadzone(drive.jy, 0.1), -1, 1) * lv), s: steerCurve(-drive.jx) };
     }
     if (drive.thrId !== null || drive.strId !== null) {
-      // throttle with an expo curve: fine control at low speed, full speed at the end stop
-      const t = deadzone(drive.thr, 0.06);
-      const v = r3(Math.sign(t) * Math.pow(Math.abs(t), 1.6) * lv);
-      return { v: v, w: r3(steerToW(v, deadzone(drive.str, 0.04))) };
+      return { v: r3(throttleCurve(drive.thr) * lv), s: steerCurve(drive.str) };
     }
     const k = drive.keys;
     const f = (k.has('up') ? 1 : 0) - (k.has('down') ? 1 : 0);
     const t = (k.has('left') ? 1 : 0) - (k.has('right') ? 1 : 0);
-    const v = r3(f * lv);
-    return { v: v, w: r3(steerToW(v, t)) };
+    return { v: r3(f * lv), s: t };
   }
+  // Speed-up ramp: speeding up is limited to RAMP_ACCEL; slowing down is immediate and a
+  // direction change passes through 0 first. Releasing the controls stops at once (sendZero).
+  const RAMP_ACCEL = 0.8;   // m/s^2  (0 -> 0.3 m/s in ~0.4 s)
+  function rampSpeed(target) {
+    const now = performance.now();
+    const dt = drive.rampAt ? Math.min(0.2, (now - drive.rampAt) / 1000) : 0.05;
+    drive.rampAt = now;
+    const cur = drive.rampV;
+    let out = target;
+    if (cur !== 0 && target !== 0 && Math.sign(cur) !== Math.sign(target)) out = 0;
+    else if (Math.abs(target) > Math.abs(cur)) {
+      out = cur + Math.sign(target) * Math.min(Math.abs(target) - Math.abs(cur), RAMP_ACCEL * dt);
+    }
+    drive.rampV = out;
+    return r3(out);
+  }
+  function resetRamp() { drive.rampV = 0; drive.rampAt = 0; }
   function inputHeld() {
     return drive.joyId !== null || drive.thrId !== null || drive.strId !== null || drive.keys.size > 0;
   }
@@ -1667,14 +1692,25 @@
   }
   function sendCmd() {
     if (!driveActive()) return;
-    const c = cmdNow();
+    const t = cmdNow();
+    const v = rampSpeed(t.v);
+    const c = { v: v, w: r3(steerToW(v, t.s)) };
     drive.lastCmd = c;
+    drive.lastSteer = t.s;
     renderCmd();
     // don't pile up requests on a slow link; the backend deadman covers short gaps
     if (drive.inflight && Date.now() - drive.inflightAt < 1000) return;
+    drive.sentAt = Date.now();
     postCmd(c, true);
   }
+  // Called on every finger / mouse move: send right away instead of waiting for the 100 ms
+  // heartbeat (at most every 50 ms).
+  function sendSoon() {
+    if (driveActive() && drive.timer && Date.now() - drive.sentAt >= 50) sendCmd();
+  }
   function sendZero() {
+    resetRamp();
+    drive.lastSteer = 0;
     drive.lastCmd = { v: 0, w: 0 };
     renderCmd();
     postCmd({ v: 0, w: 0 }, false);
@@ -1687,6 +1723,7 @@
     if (driveActive()) {
       if (!drive.timer) {
         drive.epoch = S.epoch == null ? 0 : S.epoch;   // a fresh press uses the newest epoch
+        resetRamp();
         sendCmd();
         drive.timer = setInterval(sendCmd, 100);
       }
@@ -1701,6 +1738,8 @@
     drive.latched = true;
     drive.latchMsg = msg || '已緊急停止';
     stopTimer();                 // no zero here: the E-STOP routine already published zeros
+    resetRamp();
+    drive.lastSteer = 0;
     drive.lastCmd = { v: 0, w: 0 };
     drive.jx = 0;
     drive.jy = 0;
@@ -1735,9 +1774,13 @@
     setText(el, man ? (man.active ? '控制中' : '待命') : '—');
     setCls(el, man && man.active ? 'good' : '');
   }
+  function steerText(s) {
+    const deg = Math.round(Math.abs(s) * S.steer.max_angle * 180 / Math.PI);
+    return deg === 0 ? '直行' : (s > 0 ? '左 ' : '右 ') + deg + '°';
+  }
   function renderCmd() {
     setText($('cmdV'), drive.lastCmd.v.toFixed(2) + ' m/s');
-    setText($('cmdW'), drive.lastCmd.w.toFixed(2) + ' rad/s');
+    setText($('cmdW'), steerText(drive.lastSteer));
   }
   function setKnob() {
     const r = joyEl.clientWidth / 2 - 29;
@@ -1779,6 +1822,7 @@
   joyEl.addEventListener('pointermove', (e) => {
     if (e.pointerId !== drive.joyId) return;
     joyFromEvent(e);
+    sendSoon();
   });
   const onJoyEnd = (e) => { if (e.pointerId === drive.joyId) releaseJoy(); };
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => joyEl.addEventListener(t, onJoyEnd));
@@ -1793,20 +1837,38 @@
   // so touching the end of the track never jumps to full speed / full lock.
   const sliders = [];
   function placeSliders() { sliders.forEach((sl) => sl.place()); }
-  function makeSlider(el, knobEl, axis, idKey, valKey) {
+  const buzz = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* ignore */ } };
+  function makeSlider(el, knobEl, axis, idKey, valKey, label) {
     let origin = 0;
+    const fill = el.querySelector('.sl-fill');
     const travel = () => {
       const r = el.getBoundingClientRect();
       return Math.max(10, (axis === 'y' ? r.height : r.width) / 2 - 29);
     };
     const coord = (e) => (axis === 'y' ? e.clientY : e.clientX);
     function place() {
-      const off = (-drive[valKey] * travel()).toFixed(1);
-      knobEl.style.transform = axis === 'y' ? 'translateY(' + off + 'px)' : 'translateX(' + off + 'px)';
+      const val = drive[valKey];
+      const tr = travel();
+      const off = -val * tr;
+      knobEl.style.transform = axis === 'y' ? 'translateY(' + off.toFixed(1) + 'px)' : 'translateX(' + off.toFixed(1) + 'px)';
+      const txt = drive[idKey] !== null ? label(val) : '';
+      if (knobEl.textContent !== txt) knobEl.textContent = txt;
+      if (fill) {      // bar from the centre to the knob: how much is applied
+        const len = Math.abs(off);
+        const r = el.getBoundingClientRect();
+        const mid = (axis === 'y' ? r.height : r.width) / 2;
+        const startPx = (off < 0 ? mid + off : mid).toFixed(1) + 'px';
+        if (axis === 'y') { fill.style.top = startPx; fill.style.height = len.toFixed(1) + 'px'; }
+        else { fill.style.left = startPx; fill.style.width = len.toFixed(1) + 'px'; }
+        el.dataset.dir = val > 0.02 ? 'pos' : val < -0.02 ? 'neg' : '';
+      }
     }
+    let lastSign = 0;
     function fromEvent(e) {
       if (drive.latched) return;   // latched: stays centred, nothing is commanded
       drive[valKey] = clamp(-(coord(e) - origin) / travel(), -1, 1);
+      const sg = Math.sign(Math.round(drive[valKey] * 20));
+      if (sg !== lastSign) { if (lastSign !== 0 || sg !== 0) buzz(6); lastSign = sg; }   // tick when crossing centre
       place();
     }
     function release() {
@@ -1826,11 +1888,17 @@
       try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       drive[idKey] = e.pointerId;    // tracked even when latched, to know when it is released
       origin = coord(e);
+      lastSign = 0;
       el.classList.add('active');
+      buzz(10);
       fromEvent(e);
       driveUpdate();
     });
-    el.addEventListener('pointermove', (e) => { if (e.pointerId === drive[idKey]) fromEvent(e); });
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== drive[idKey]) return;
+      fromEvent(e);
+      sendSoon();
+    });
     const onEnd = (e) => { if (e.pointerId === drive[idKey]) release(); };
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, onEnd));
     window.addEventListener('pointerup', onEnd, true);
@@ -1840,8 +1908,10 @@
     sliders.push(sl);
     return sl;
   }
-  makeSlider($('thr'), $('thrKnob'), 'y', 'thrId', 'thr');
-  makeSlider($('str'), $('strKnob'), 'x', 'strId', 'str');
+  makeSlider($('thr'), $('thrKnob'), 'y', 'thrId', 'thr',
+    (a) => { const v = throttleCurve(a) * S.limits.manual_v; return Math.abs(v) < 0.005 ? '0' : Math.abs(v).toFixed(2); });
+  makeSlider($('str'), $('strKnob'), 'x', 'strId', 'str',
+    (a) => { const d = Math.round(Math.abs(steerCurve(a)) * S.steer.max_angle * 180 / Math.PI); return d + '°'; });
   window.addEventListener('resize', placeSliders);
 
   const KEYMAP = {
